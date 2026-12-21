@@ -96,16 +96,8 @@ function PayoutsView({tournament, activePlayers, onUpdate, onPublish, onUnpublis
   const [newWinnerName,setNewWinnerName] = useState('');
 
   // Where a bag winner sits in this tournament: cashed / bag-only (busted without a paid place) / still in / not entered
-  function bagWinnerStatus(w){
-    const key=normalizeNameKey(w.name);
-    const pl=tournament.players.filter(p=>normalizeNameKey(p.name)===key);
-    if(!pl.length) return {text:'not in this tournament',color:'#c87a3a'};
-    const busted=pl.filter(p=>p.status==='busted').sort((a,b)=>(a.bustPosition||9999)-(b.bustPosition||9999))[0];
-    if(!busted) return {text:'still in',color:'#527a5c'};
-    const _rp=resolvePlacePayouts(tournament)[busted.id];
-    const paid=(_rp&&_rp.split)?(_rp.amount>0):(tournament.payoutTable||[]).find(r=>(r.position||0)===busted.bustPosition&&(r.amount||0)>0);
-    return paid?{text:'cashed '+busted.bustPosition+' + bag',color:'#3dba6f'}:{text:'bag only \u00b7 busted '+busted.bustPosition,color:'#c8973a'};
-  }
+  function bagWinnerStatus(w){ return bagWinnerStatusOf(tournament,w); }
+  function exportBagWinners(){ const r=buildExtraBagsCsv(tournament); saveTextFile(r.filename,r.csv); }
   function syncBagTotal(winners){
     const total=winners.reduce((s,w)=>s+w.bags,0);
     setExtraBags(total);
@@ -485,11 +477,14 @@ function PayoutsView({tournament, activePlayers, onUpdate, onPublish, onUnpublis
             </div>
             {/* Extra Bag Winners list */}
             <div style={{marginTop:12,borderTop:'1px solid #2a1e06',paddingTop:10}}>
-              <div style={{fontSize:10,letterSpacing:1.5,textTransform:'uppercase',color:'#c8973a',marginBottom:8,fontWeight:600}}>
-                Extra bag winners
-                {tournament.extraBagWinners&&tournament.extraBagWinners.length>0&&
-                  ` (${tournament.extraBagWinners.length} player${tournament.extraBagWinners.length!==1?'s':''} · ${tournament.extraBagWinners.reduce((s,w)=>s+w.bags,0)} total bags)`
-                }
+              <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:10,marginBottom:8}}>
+                <div style={{fontSize:10,letterSpacing:1.5,textTransform:'uppercase',color:'#c8973a',fontWeight:600}}>
+                  Extra bag winners
+                  {tournament.extraBagWinners&&tournament.extraBagWinners.length>0&&
+                    ` (${tournament.extraBagWinners.length} player${tournament.extraBagWinners.length!==1?'s':''} · ${tournament.extraBagWinners.reduce((s,w)=>s+w.bags,0)} total bags)`
+                  }
+                </div>
+                {tournament.extraBagWinners&&tournament.extraBagWinners.length>0&&<button className="btn-sec" style={{fontSize:11,padding:'3px 10px'}} title="Save the extra-bag winners as a CSV for the cashier" onClick={exportBagWinners}>↓ Export CSV</button>}
               </div>
               {tournament.extraBagWinners&&tournament.extraBagWinners.length>0&&(
                 <div style={{display:'flex',flexDirection:'column',gap:4,marginBottom:10}}>

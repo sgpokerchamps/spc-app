@@ -643,6 +643,77 @@ function editStructureRow(t, idx, changes, now){
 function structureOp(kind,t,args){
   return kind==='insert'?insertStructureRow(t,args[0],args[1]):kind==='delete'?deleteStructureRow(t,args[0]):editStructureRow(t,args[0],args[1],args[2]);
 }
+/* ---- Extra-bag winners (Main Event Day 2): status, payout and the CSV export for the cashier ---- */
+/* Where a bag winner sits in this tournament: not entered / still in / busted (cashed or bag only). `amount` is this player's place money from
+   resolvePlacePayouts (so split places are right; the deal amount when a deal was made), 0 if not cashed or still in. Same text as the Payouts tab shows. */
+function bagWinnerStatusOf(t, w){
+  const key=normalizeNameKey(w.name);
+  const pl=(t.players||[]).filter(p=>normalizeNameKey(p.name)===key);
+  if(!pl.length) return {text:'not in this tournament',color:'#c87a3a',amount:0};
+  const busted=pl.filter(p=>p.status==='busted').sort((a,b)=>(a.bustPosition||9999)-(b.bustPosition||9999))[0];
+  if(!busted) return {text:'still in',color:'#527a5c',amount:0};
+  const rp=resolvePlacePayouts(t)[busted.id];
+  const row=(t.payoutTable||[]).find(r=>(r.position||0)===busted.bustPosition);
+  const paid=(rp&&rp.split)?(rp.amount>0):!!(row&&(row.amount||0)>0);
+  let amount=0;
+  if(rp) amount=(t.dealMade&&rp.dealAmount!=null)?rp.dealAmount:rp.amount;
+  else if(row) amount=(t.dealMade&&row.dealAmount!=null)?row.dealAmount:(row.amount||0);
+  return paid?{text:'cashed '+busted.bustPosition+' + bag',color:'#3dba6f',amount}:{text:'bag only \u00b7 busted '+busted.bustPosition,color:'#c8973a',amount:0};
+}
+/* The flights (saved on this Mac) in which a bag winner finished ACTIVE, e.g. "1A, 1C, 1D": every parent flight of this Day 2 with a player of the same
+   normalised name (honouring parentAliases). Blank if the flights are not saved here. Never throws. */
+function bagWinnerFlights(t, w){
+  try{
+    const ids=t.parents||[]; if(!ids.length) return '';
+    const aliases=t.parentAliases||{};
+    const canon=n=>{ const a=aliases[normName(n)]; return a!=null?a:n; };
+    const key=normName(w.name), out=[];
+    ids.forEach(id=>{
+      const f=loadT(id); if(!f||!f.players) return;
+      if(f.players.some(p=>p.status==='active'&&normName(canon(p.name))===key)){ const l=flightLabel(f); if(out.indexOf(l)<0) out.push(l); }
+    });
+    return out.sort().join(', ');
+  }catch(e){ return ''; }
+}
+function buildExtraBagsCsv(t, now){
+  const winners=t.extraBagWinners||[];
+  const idx=loadMemberIndex();
+  const q=v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"';
+  const stamp=new Date(typeof now==='number'?now:Date.now()).toLocaleString('en-SG',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
+  const lines=[
+    [t.name||'Tournament'],
+    [t.spcSeries||CURRENT_SPC_SERIES],
+    ['Exported '+stamp],
+    [],
+    ['#','Player','Country','Member ID','Qualified in','Qualifications','Extra bags','Bag amount (S$)','Day 2 status','Day 2 payout (S$)','Total (S$)','Signature'],
+  ];
+  let bags=0, bagAmt=0, payout=0;
+  winners.forEach((w,i)=>{
+    const st=bagWinnerStatusOf(t,w);
+    const bagAmount=(w.bags||0)*1500;
+    const m=idx.byLower[normalizeNameKey(w.name)];
+    bags+=(w.bags||0); bagAmt+=bagAmount; payout+=st.amount;
+    lines.push([i+1,w.name,w.country||'',(m&&m.id)||'',bagWinnerFlights(t,w),w.totalQualifications==null?'':w.totalQualifications,w.bags||0,bagAmount,st.text,st.amount,bagAmount+st.amount,'']);
+  });
+  lines.push([]);
+  lines.push(['TOTAL',winners.length+(winners.length===1?' player':' players'),'','','','',bags,bagAmt,'',payout,bagAmt+payout,'']);
+  const ded=(t.extraBagCount||0)*1500;
+  if(ded!==bagAmt) lines.push(['Note: the Payouts tab deducts S$'+ded.toLocaleString()+' ('+(t.extraBagCount||0)+' bags); this list adds up to S$'+bagAmt.toLocaleString()+'.']);
+  const csv='\uFEFF'+lines.map(r=>r.map(q).join(',')).join('\n');
+  return {csv,filename:(t.name||'Tournament').replace(/[^a-zA-Z0-9]+/g,'_').replace(/^_+|_+$/g,'')+'_Extra_Bags.csv',totals:{players:winners.length,bags,bagAmount:bagAmt,payout,grand:bagAmt+payout}};
+}
+/* Save a text file: the Electron save dialog + writeFile (as the player-list export), else a browser download. */
+function saveTextFile(filename, content, typeName){
+  if(window.electronAPI&&window.electronAPI.showSaveDialog){
+    window.electronAPI.showSaveDialog({defaultPath:filename,filters:[{name:typeName||'CSV Files',extensions:['csv']},{name:'All Files',extensions:['*']}]}).then(function(result){
+      if(!result.canceled&&result.filePath) window.electronAPI.writeFile(result.filePath,content);
+    });
+  } else {
+    const blob=new Blob([content],{type:'text/csv'});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a'); a.href=url; a.download=filename; a.click(); URL.revokeObjectURL(url);
+  }
+}
 // ---SHARED:regWindow:START---
 /* Registration rules shared by the desk (browser) and server.js (Node, evaluated from this file).
    reg = {status:'notOpen'|'open'|'closed', lateRegLevel, graceMins, lateRegEndedAt, closedAt, noGrace}.
