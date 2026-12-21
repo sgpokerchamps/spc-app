@@ -33,7 +33,7 @@ function buildTournamentPayload(tournament) {
   const cur=tournament.structure[tournament.currentLevelIdx];
       const cumE=tournament.players.length+(tournament.inheritedEntries||0);
       const _activePlayers=tournament.players.filter(p=>p.status==='active');
-      const _unseated=_activePlayers.filter(p=>!p.tableNum).map(p=>({id:p.id,name:p.name,country:p.country||null,chipCount:p.chipCount||0}));
+      const _unseated=_activePlayers.filter(p=>!openSeatOf(tournament,p)).map(p=>({id:p.id,name:p.name,country:p.country||null,chipCount:p.chipCount||0}));
       const _evCfg=EVENT_CONFIGS[tournament.eventType]||null;
       const _curLevel=cur&&!cur.isBreak?cur.level:null;
       const _reentryUntil=_evCfg?reentryUntilOf(tournament):0;
@@ -60,7 +60,7 @@ function buildTournamentPayload(tournament) {
         active:_activePlayers.length,
         players:tournament.players.length,
         inheritedEntries:tournament.inheritedEntries||0,
-        tables:[...new Set(_activePlayers.map(p=>p.tableNum).filter(Boolean))].length,
+        tables:[...new Set(_activePlayers.filter(p=>openSeatOf(tournament,p)).map(p=>p.tableNum))].length,
         prizePool:tournament.prizePool||0,
         unseated:_unseated,
         tableMap:Object.values(_tableMap).sort((a,b)=>a.num-b.num),
@@ -137,10 +137,15 @@ function App() {
       if(!cur){console.warn('updateEvent: event not live, update dropped',id);return prev;}
       const next0=typeof updater==='function'?updater(cur):updater;
       if(!next0||next0===cur) return prev;
-      const next=prunePayoutSplits(cur,next0);  // drop a payout split whose busts were undone/changed (logged)
+      const next=clearClosedTableSeats(prunePayoutSplits(cur,next0));  // drop a payout split whose busts were undone/changed (logged); a player on a closed table goes back to awaiting a seat (logged)
       return {...prev,[id]:next};
     });
   },[]);
+  // Safety net on load (and any other way an event enters `live`): clean every event once. updateEvent does the same on every change.
+  useEffect(()=>{
+    const dirty=Object.keys(live).filter(id=>clearClosedTableSeats(live[id])!==live[id]);
+    if(dirty.length) setLive(prev=>{const n={...prev};dirty.forEach(id=>{if(n[id])n[id]=clearClosedTableSeats(n[id]);});return n;});
+  },[live]);
   const setTournament = useCallback(u=>{
     const id=scopeRef.current||focusedIdRef.current;
     if(!id){console.warn('setTournament: no target event');return;}
@@ -801,11 +806,10 @@ Starting setup — you can adjust settings before launching.`);
       const busted=[...t.players].filter(p=>p.status==='busted').sort((a,b)=>(b.bustedAt||0)-(a.bustedAt||0));
       if(busted.length===0){alert('No busted players to undo.');return t;}
       const p=busted[0];
-      let tableNum=p.prevTableNum||null,seatNum=p.prevSeatNum||null;
-      if(tableNum&&seatNum){const taken=t.players.find(x=>x.status==='active'&&x.tableNum===tableNum&&x.seatNum===seatNum);if(taken){tableNum=null;seatNum=null;}}
-      if(!tableNum||!seatNum){const seat=findSeat(t.players.filter(x=>x.id!==p.id),getTableNumbers(t),t.seatsPerTable,t.seatLocks||{});tableNum=seat.tableNum;seatNum=seat.seatNum;}
+      const rs=restoreSeat(t,[p.id],p.prevTableNum,p.prevSeatNum);   // saved seat only if its table is open, seat free and not locked 'all'
+      const tableNum=rs.tableNum,seatNum=rs.seatNum;
       return{...t,players:t.players.map(x=>x.id===p.id?{...x,status:'active',bustPosition:undefined,bustedAt:undefined,tableNum,seatNum,prevTableNum:undefined,prevSeatNum:undefined}:x),
-        activityLog:[...(t.activityLog||[]),{ts:Date.now(),type:'undo-bust',detail:`${p.name} undo bust → T${tableNum||'?'} S${seatNum||'?'}`}]};
+        activityLog:[...(t.activityLog||[]),{ts:Date.now(),type:'undo-bust',detail:`${p.name} undo bust → ${rs.text}`}]};
     });
   }
   // Correct a wrong bust: floor busted `wrongId` when it should have been `intendedId`. A real
@@ -827,18 +831,14 @@ Starting setup — you can adjust settings before launching.`);
       const pos=wrong.bustPosition, bustedAt=wrong.bustedAt;
       let players, detail;
       if(intended.status==='active'){
-        let tableNum=intended.tableNum, seatNum=intended.seatNum;
-        const seatTaken=tableNum&&seatNum&&t.players.some(p=>p.id!==intended.id&&p.status==='active'&&p.tableNum===tableNum&&p.seatNum===seatNum);
-        if(!tableNum||!seatNum||seatTaken){
-          const seat=findSeat(t.players.filter(p=>p.id!==wrong.id&&p.id!==intended.id),getTableNumbers(t),t.seatsPerTable,t.seatLocks||{});
-          tableNum=seat.tableNum;seatNum=seat.seatNum;
-        }
+        const rs=restoreSeat(t,[wrong.id,intended.id],intended.tableNum,intended.seatNum,true);   // intended's seat, only if its table is open and the seat free
+        const tableNum=rs.tableNum, seatNum=rs.seatNum;
         players=t.players.map(p=>{
           if(p.id===wrong.id)return{...p,status:'active',bustPosition:undefined,bustedAt:undefined,tableNum,seatNum,prevTableNum:undefined,prevSeatNum:undefined};
           if(p.id===intended.id)return{...p,status:'busted',bustPosition:pos,bustedAt,prevTableNum:intended.tableNum,prevSeatNum:intended.seatNum,tableNum:null,seatNum:null};
           return p;
         });
-        detail=`Correction: ${intended.name} recorded ${fmt.ordinal(pos)} (was ${wrong.name}); ${wrong.name} back in play`;
+        detail=`Correction: ${intended.name} recorded ${fmt.ordinal(pos)} (was ${wrong.name}); ${wrong.name} back in play${(rs.tableNum!==intended.tableNum||rs.seatNum!==intended.seatNum)?` → ${rs.text}`:''}`;
       } else {
         const intendedPos=intended.bustPosition, intendedBustedAt=intended.bustedAt;
         players=t.players.map(p=>{
@@ -870,12 +870,8 @@ Starting setup — you can adjust settings before launching.`);
       const P=x.bustPosition;
       const shifted=simulateRemovePhantomBust(t.players,id);
       if(!shifted)return t;
-      let tableNum=x.prevTableNum||null,seatNum=x.prevSeatNum||null;
-      const seatTaken=tableNum&&seatNum&&t.players.some(p=>p.id!==x.id&&p.status==='active'&&p.tableNum===tableNum&&p.seatNum===seatNum);
-      if(!tableNum||!seatNum||seatTaken){
-        const seat=findSeat(t.players.filter(p=>p.id!==x.id),getTableNumbers(t),t.seatsPerTable,t.seatLocks||{});
-        tableNum=seat.tableNum;seatNum=seat.seatNum;
-      }
+      const rs=restoreSeat(t,[x.id],x.prevTableNum,x.prevSeatNum);   // same function the preview uses (07_views.js)
+      const tableNum=rs.tableNum,seatNum=rs.seatNum;
       const players=shifted.map(p=>p.id===x.id?{...p,tableNum,seatNum,prevTableNum:undefined,prevSeatNum:undefined}:p);
       const shiftedN=t.players.filter(p=>p.status==='busted'&&p.bustPosition!=null&&p.bustPosition<P).length;
       if(window.location.hash.indexOf('dev')>=0){
@@ -884,7 +880,7 @@ Starting setup — you can adjust settings before launching.`);
         const after=players.filter(p=>p.status==='busted'&&p.bustPosition!=null).map(p=>p.bustPosition).sort((a,b)=>a-b);
         console.assert(JSON.stringify(beforeExpected)===JSON.stringify(after),'removePhantomBust invariant violated',beforeExpected,after);
       }
-      return{...t,players,activityLog:[...(t.activityLog||[]),{ts:Date.now(),type:'remove-phantom-bust',detail:`${x.name}'s bust at ${fmt.ordinal(P)} removed (no elimination occurred) - ${shiftedN} position${shiftedN!==1?'s':''} shifted, ${x.name} back in play at T${tableNum||'?'} S${seatNum||'?'}`}]};
+      return{...t,players,activityLog:[...(t.activityLog||[]),{ts:Date.now(),type:'remove-phantom-bust',detail:`${x.name}'s bust at ${fmt.ordinal(P)} removed (no elimination occurred) - ${shiftedN} position${shiftedN!==1?'s':''} shifted, ${x.name} back in play${rs.tableNum?' at ':' → '}${rs.text}`}]};
     });
   }
   function removePlayer(id){
@@ -892,21 +888,25 @@ Starting setup — you can adjust settings before launching.`);
   }
   function assignSeat(id, tableNum, seatNum){
     setTournament(t=>{
-      let seat;
-      if(tableNum&&seatNum){
+      const open=getTableNumbers(t);
+      const p=t.players.find(x=>x.id===id);
+      let seat,note='';
+      if(tableNum&&seatNum&&open.indexOf(Number(tableNum))>=0){
         seat={tableNum:Number(tableNum),seatNum:Number(seatNum)};
       }else{
-        seat=findSeat(t.players,getTableNumbers(t),t.seatsPerTable,t.seatLocks||{});
+        // no table given, or the table asked for is not open (a stale floor page): pick the best free seat, else stay awaiting
+        if(tableNum&&seatNum) note=` (T${tableNum} is closed)`;
+        seat=findSeat(t.players,open,t.seatsPerTable,t.seatLocks||{});
       }
-      const p=t.players.find(x=>x.id===id);
       return{...t,players:t.players.map(p=>p.id===id?{...p,...seat}:p),
-        activityLog:[...(t.activityLog||[]),{ts:Date.now(),type:'move',detail:`${p?p.name:'?'} assigned → T${seat.tableNum||'?'} S${seat.seatNum||'?'}`}]};
+        activityLog:[...(t.activityLog||[]),{ts:Date.now(),type:'move',detail:seat.tableNum?`${p?p.name:'?'} assigned → T${seat.tableNum} S${seat.seatNum}${note}`:`${p?p.name:'?'} assigned → awaiting seat${note?note.slice(0,-1)+', no free seat)':' (no free seat)'}`}]};
     });
   }
   function movePlayerSeat(id,tableNum,seatNum){
     setTournament(t=>{
       const lk=(t.seatLocks||{})[tableNum+'-'+seatNum];
       if(lk==='move'||lk==='all') return t;
+      if(getTableNumbers(t).indexOf(Number(tableNum))<0) return t;   // never move a player onto a table that is not open
       const p=t.players.find(x=>x.id===id);
       const from=p?`T${p.tableNum||'?'} S${p.seatNum||'?'}`:'?';
       return{...t,players:t.players.map(p=>p.id===id?{...p,tableNum,seatNum}:p),
@@ -1112,7 +1112,7 @@ Starting setup — you can adjust settings before launching.`);
   function redrawFinalTable(){
     const active=tournament.players.filter(p=>p.status==='active');
     if(active.length===0){alert('No active players to redraw.');return;}
-    const occupied=[...new Set(active.map(p=>p.tableNum).filter(Boolean))].sort((a,b)=>a-b);
+    const occupied=[...new Set(active.filter(p=>openSeatOf(tournament,p)).map(p=>p.tableNum))].sort((a,b)=>a-b);
     const destTable=occupied.length?occupied[0]:getTableNumbers(tournament)[0];
     const result=computeFinalTableRedraw({players:active,destTable,seatsPerTable:tournament.seatsPerTable||9,seatLocks:tournament.seatLocks||{}});
     if(!result.ok){alert(`Cannot redraw — ${result.neededCount} players but only ${result.availableCount} open seats at Table ${destTable}.`);return;}
@@ -1136,7 +1136,7 @@ Starting setup — you can adjust settings before launching.`);
   const nxt=tournament?tournament.structure[tournament.currentLevelIdx+1]:null;
   const activePlayers=tournament?tournament.players.filter(p=>p.status==='active'):[];
   const bustedPlayers=tournament?tournament.players.filter(p=>p.status==='busted'):[];
-  const tablesInUse=[...new Set(activePlayers.map(p=>p.tableNum).filter(Boolean))].length;
+  const tablesInUse=[...new Set(activePlayers.filter(p=>openSeatOf(tournament,p)).map(p=>p.tableNum))].length;
   const clockCls=secs<=60?'danger':secs<=300?'warn':'';
   const _rowsNow=Date.now();
   const _regLabels={notOpen:'REG NOT OPEN',open:'REG OPEN',lateGrace:'LATE REG GRACE',lateOver:'LATE REG OVER',closingGrace:'REG CLOSING',closed:'REG CLOSED'};

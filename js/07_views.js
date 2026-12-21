@@ -88,12 +88,12 @@ function RegisterView({tournament, onRegister, onSetMode, onAssignSeat, serverIn
     `Unlimited re-entries · closes after Level ${reentryUntil}`;
 
   // Unassigned players (manual mode)
-  const unassigned = tournament.players.filter(p=>p.status==='active'&&!p.tableNum);
+  const unassigned = tournament.players.filter(p=>p.status==='active'&&!openSeatOf(tournament,p));
 
   // Stats
   const active = tournament.players.filter(p=>p.status==='active').length;
   const totalEntries = tournament.players.length + (tournament.inheritedEntries||0);
-  const tablesUsed = [...new Set(tournament.players.filter(p=>p.status==='active'&&p.tableNum).map(p=>p.tableNum))].length;
+  const tablesUsed = [...new Set(tournament.players.filter(p=>p.status==='active'&&openSeatOf(tournament,p)).map(p=>p.tableNum))].length;
 
   // Focus scan field on mount and whenever user clicks anywhere in the panel
   useEffect(()=>{ if(inputRef.current) inputRef.current.focus(); },[]);
@@ -312,7 +312,7 @@ function RegisterView({tournament, onRegister, onSetMode, onAssignSeat, serverIn
                 {assigningId===p.id?(
                   <button style={{fontSize:11,background:'none',border:'1px solid #3a2020',borderRadius:4,color:'#8a4040',cursor:'pointer',padding:'3px 8px'}} onClick={()=>setAssigningId(null)}>Cancel</button>
                 ):(
-                  <button className="uq-btn" onClick={()=>{if(mode==='auto'){onAssignSeat(p.id);}else{setAssigningId(p.id);setAssignTable('');setAssignSeatN('');}}}>{mode==='auto'?'Auto assign':'Choose seat'}</button>
+                  <button className="uq-btn" onClick={()=>{if(mode==='auto'){if(!findSeat(tournament.players,allTables,spt,tournament.seatLocks||{}).tableNum){alert('No free seat for '+p.name+'. Open a table or free a seat.');return;}onAssignSeat(p.id);}else{setAssigningId(p.id);setAssignTable('');setAssignSeatN('');}}}>{mode==='auto'?'Auto assign':'Choose seat'}</button>
                 )}
               </div>
               {assigningId===p.id&&(
@@ -1023,12 +1023,7 @@ function PlayersView({tournament,activePlayers,bustedPlayers,onAdd,onAddMany,onB
   const phantomTarget=modal&&modal.type==='phantom'?tournament.players.find(p=>p.id===modal.id):null;
   const phantomSim=phantomTarget?simulateRemovePhantomBust(tournament.players,phantomTarget.id):null;
   function phantomSeatPreview(x){
-    let tableNum=x.prevTableNum||null,seatNum=x.prevSeatNum||null;
-    const taken=tableNum&&seatNum&&tournament.players.some(p=>p.id!==x.id&&p.status==='active'&&p.tableNum===tableNum&&p.seatNum===seatNum);
-    if(!tableNum||!seatNum||taken){
-      return findSeat(tournament.players.filter(p=>p.id!==x.id),getTableNumbers(tournament),tournament.seatsPerTable,tournament.seatLocks||{});
-    }
-    return {tableNum,seatNum};
+    return restoreSeat(tournament,[x.id],x.prevTableNum,x.prevSeatNum);   // same function the reducer commits with
   }
   function positionNameGroups(players){
     const fp=getFinishingPositions(players);
@@ -1239,7 +1234,7 @@ function PlayersView({tournament,activePlayers,bustedPlayers,onAdd,onAddMany,onB
             <div className="modal-title">Bust didn't happen</div>
             <div className="modal-sub">Asserts no elimination occurred - {phantomTarget.name}'s {posLabel(phantomTarget.bustPosition)}-place bust is removed and every finer finish shifts down one place to close the gap. This is different from "Wrong player?", which just relabels a real elimination.</div>
             <div style={{background:'#0b1610',border:'1px solid #1a2e22',borderRadius:8,padding:14,fontSize:13,color:'#b2d4ba',lineHeight:1.6,marginTop:10}}>
-              <strong style={{color:'#e4f0e8'}}>{phantomTarget.name}</strong> returns to play at <strong style={{color:'#e4f0e8'}}>{seat.tableNum?`Table ${seat.tableNum} Seat ${seat.seatNum}`:'the next open seat'}</strong>.
+              <strong style={{color:'#e4f0e8'}}>{phantomTarget.name}</strong> returns to play at <strong style={{color:'#e4f0e8'}}>{seat.tableNum?`Table ${seat.tableNum} Seat ${seat.seatNum}`:'Awaiting seats'}</strong>{seat.tableNum?(seat.why?` (${seat.why}).`:'.'):` (${seat.why?seat.why+', ':''}no free seat).`}
             </div>
             <div style={{marginTop:14,fontSize:11,letterSpacing:1,textTransform:'uppercase',color:'#7aaa82',fontWeight:600}}>
               Position changes {phantomShiftRows.length>0?`(${phantomShiftRows.length})`:''}
@@ -1302,9 +1297,9 @@ function TablesView({takenElsewhere,tournament,activePlayers,onBalance,onOpen,on
   const isMultiDay = evCfg && (evCfg.group==='Main Event'||evCfg.group==='Mini Roller');
 
   const tables={};
-  activePlayers.forEach(p=>{if(p.tableNum){if(!tables[p.tableNum])tables[p.tableNum]=[];tables[p.tableNum].push(p);}});
+  activePlayers.forEach(p=>{if(openSeatOf(tournament,p)){if(!tables[p.tableNum])tables[p.tableNum]=[];tables[p.tableNum].push(p);}});
   const allTableNums = getTableNumbers(tournament);
-  const unseated=activePlayers.filter(p=>!p.tableNum);
+  const unseated=activePlayers.filter(p=>!openSeatOf(tournament,p));
 
   // --- Close table logic ---
   function startCloseTable(){

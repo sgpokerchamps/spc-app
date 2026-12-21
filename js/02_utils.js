@@ -169,6 +169,47 @@ function getTableNumbers(tournament) {
   for(let i=0;i<maxTables;i++) out.push(startTable+i);
   return out;
 }
+// The player's table and seat if that table is open in this event, else null. A player whose saved
+// table has since been closed (or never existed) is NOT seated anywhere: show them as awaiting a seat.
+function openSeatOf(t, p) {
+  if (!t || !p || !p.tableNum) return null;
+  return getTableNumbers(t).indexOf(Number(p.tableNum)) >= 0 ? { tableNum: p.tableNum, seatNum: p.seatNum } : null;
+}
+// Put a player back at a saved seat (undo bust, remove phantom bust, correct wrong bust) ONLY if that
+// table is open, the seat is free and it is not locked 'all'. Otherwise findSeat (no opts, so it stays
+// deterministic and the phantom preview matches Confirm); if that finds nothing, unseated (tableNum null).
+// excludeIds = players ignored when checking seats. ignoreLock: the saved seat is being vacated by another
+// player in the same update (swapBust), so a lock on it does not apply.
+// Returns {tableNum, seatNum, why, text}; text is for the activity log, e.g. "T4 S2 (T7 is closed)".
+function restoreSeat(t, excludeIds, savedTable, savedSeat, ignoreLock) {
+  const ex = excludeIds || [];
+  const open = getTableNumbers(t);
+  const locks = t.seatLocks || {};
+  const sT = savedTable ? Number(savedTable) : null, sS = savedSeat ? Number(savedSeat) : null;
+  const others = t.players.filter(p => ex.indexOf(p.id) < 0);
+  const closed = !!sT && open.indexOf(sT) < 0;
+  let why = closed ? 'T' + sT + ' is closed' : '';
+  if (sT && sS && !closed) {
+    const taken = others.some(p => p.status === 'active' && Number(p.tableNum) === sT && Number(p.seatNum) === sS);
+    const locked = !ignoreLock && locks[sT + '-' + sS] === 'all';
+    if (!taken && !locked) return { tableNum: sT, seatNum: sS, why: '', text: 'T' + sT + ' S' + sS };
+    why = 'T' + sT + ' S' + sS + (taken ? ' is taken' : ' is locked');
+  }
+  const seat = findSeat(others, open, t.seatsPerTable, locks);
+  if (seat.tableNum) return { tableNum: seat.tableNum, seatNum: seat.seatNum, why: why, text: 'T' + seat.tableNum + ' S' + seat.seatNum + (why ? ' (' + why + ')' : '') };
+  return { tableNum: null, seatNum: null, why: why, text: 'awaiting seat (' + (why ? why + ', ' : '') + 'no free seat)' };
+}
+// Safety net: an active player whose table is not open gets tableNum/seatNum cleared (so they show as
+// awaiting a seat everywhere) and one log line each. Pure; returns t itself when nothing changes.
+function clearClosedTableSeats(t) {
+  if (!t || !t.players || !t.players.length) return t;
+  const open = getTableNumbers(t);
+  const bad = t.players.filter(p => p.status === 'active' && p.tableNum && open.indexOf(Number(p.tableNum)) < 0);
+  if (!bad.length) return t;
+  const ids = {}; bad.forEach(p => { ids[p.id] = true; });
+  const lines = bad.map(p => ({ ts: Date.now(), type: 'table', detail: p.name + ' was on closed table T' + p.tableNum + ', now awaiting a seat' }));
+  return { ...t, players: t.players.map(p => ids[p.id] ? { ...p, tableNum: null, seatNum: null } : p), activityLog: [...(t.activityLog || []), ...lines] };
+}
 /* ---- Day 2 inheritance (multi-parent). Flights are independent; Day 2 combines the ticked ones. ---- */
 function normName(n){ return String(n||'').normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase(); }
 function nameTokenKey(n){ return normName(n).split(' ').sort().join(' '); }
