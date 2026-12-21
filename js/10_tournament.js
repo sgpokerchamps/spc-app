@@ -735,7 +735,8 @@ Starting setup — you can adjust settings before launching.`);
     setTournament(t=>{
       const mode=t.seatingMode||'auto';
       let players=[...t.players];
-      const seat=(mode==='auto'||forceAuto)?findSeat(players,getTableNumbers(t),t.seatsPerTable,t.seatLocks||{}):{tableNum:null,seatNum:null};
+      const _lb=lastBustFor(players,name);   // a re-entry avoids the table it just busted from (counted one fuller) and the seat draw is random
+      const seat=(mode==='auto'||forceAuto)?findSeat(players,getTableNumbers(t),t.seatsPerTable,t.seatLocks||{},{avoidTable:_lb&&_lb.prevTableNum!=null?_lb.prevTableNum:null,random:true}):{tableNum:null,seatNum:null};
       const p={id:uid(),name,status:'active',bustPosition:null,...seat,registeredAt:Date.now()};
       if(country) p.country=country;
       players=[...players,p];
@@ -749,13 +750,13 @@ Starting setup — you can adjust settings before launching.`);
         prizePool=Math.max(calcPrize,t.guarantee||0);
       }
       const bountyPool=t.bountyAmount>0?Math.round(totalE*t.bountyAmount):0;
-      return{...t,players,prizePool,bountyPool,activityLog:[...(t.activityLog||[]),{ts:Date.now(),type:'register',detail:`${name} registered${seat.tableNum?` → T${seat.tableNum} S${seat.seatNum}`:' (unseated)'}`}]};
+      return{...t,players,prizePool,bountyPool,activityLog:[...(t.activityLog||[]),{ts:Date.now(),type:'register',detail:`${name} registered${seat.tableNum?` → T${seat.tableNum} S${seat.seatNum}`:' (unseated)'}${_lb?(_lb.prevTableNum!=null?` (re-entry, last at T${_lb.prevTableNum})`:' (re-entry)'):''}`}]};
     });
   }
   function addPlayers(names){
     setTournament(t=>{
       let players=[...t.players];
-      names.forEach(name=>{const seat=findSeat(players,getTableNumbers(t),t.seatsPerTable,t.seatLocks||{});players.push({id:uid(),name,status:'active',bustPosition:null,...seat});});
+      names.forEach(name=>{const seat=findSeat(players,getTableNumbers(t),t.seatsPerTable,t.seatLocks||{},{avoidTable:lastBustTableFor(players,name),random:true});players.push({id:uid(),name,status:'active',bustPosition:null,...seat});});
       const totalE=(players.length+(t.inheritedEntries||0));
       let prizePool;
       if(t.inheritedPrizePool>0&&t.prizePerEntry===0){
@@ -1003,9 +1004,9 @@ Starting setup — you can adjust settings before launching.`);
           for (let s = 1; s <= t.seatsPerTable; s++) {
             if (!players.find(p => p.status==='active' && p.tableNum===tNum && p.seatNum===s)) { seatNum=s; break; }
           }
-          if (!seatNum) { const seat=findSeat(players,getTableNumbers(t),t.seatsPerTable,t.seatLocks||{}); tNum=seat.tableNum; seatNum=seat.seatNum; }
+          if (!seatNum) { const seat=findSeat(players,getTableNumbers(t),t.seatsPerTable,t.seatLocks||{},{avoidTable:lastBustTableFor(players,name),random:true}); tNum=seat.tableNum; seatNum=seat.seatNum; }
         } else {
-          const seat=findSeat(players,getTableNumbers(t),t.seatsPerTable,t.seatLocks||{}); tNum=seat.tableNum; seatNum=seat.seatNum;
+          const seat=findSeat(players,getTableNumbers(t),t.seatsPerTable,t.seatLocks||{},{avoidTable:lastBustTableFor(players,name),random:true}); tNum=seat.tableNum; seatNum=seat.seatNum;
         }
         players.push({id:uid(),name,status:'active',bustPosition:null,tableNum:tNum,seatNum});
       });

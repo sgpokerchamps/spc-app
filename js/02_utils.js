@@ -330,26 +330,49 @@ function formatTableRanges(nums) {
   }
   return parts.join(', ');
 }
-function findSeat(players, tableNumbers, seatsPerTable, seatLocks) {
+/* Seat a registration at the least-full table (ties: lowest table number), in the lowest empty unlocked seat. opts (optional; no opts = exactly
+   the old behaviour): {avoidTable} counts that table as one fuller when ranking (a re-entry avoids the table the player just busted from, yet
+   still goes back if it is 2+ seats short, or the only table with room); {random:true} picks randomly among the tables tied at the lowest
+   count and a random empty unlocked seat there (registrations only; undo/correct/phantom/move stay deterministic). opts.rng overrides Math.random (tests). */
+function findSeat(players, tableNumbers, seatsPerTable, seatLocks, opts) {
   seatLocks=seatLocks||{};
+  const avoid=(opts&&opts.avoidTable!=null)?Number(opts.avoidTable):null;
+  const rnd=!!(opts&&opts.random), rng=(opts&&opts.rng)||Math.random;
   const active = players.filter(p=>p.status==='active');
   const counts = {};
   tableNumbers.forEach(t=>counts[t]=0);
   active.forEach(p=>{ if(p.tableNum!==null&&p.tableNum!==undefined&&counts[p.tableNum]!==undefined) counts[p.tableNum]=(counts[p.tableNum]||0)+1; });
-  const tables=Object.keys(counts).map(Number)
+  const adj=t=>counts[t]+(t===avoid?1:0);
+  let tables=Object.keys(counts).map(Number)
     .filter(t=>counts[t]<seatsPerTable)
-    .sort((a,b)=>counts[a]!==counts[b]?counts[a]-counts[b]:a-b);
+    .sort((a,b)=>adj(a)!==adj(b)?adj(a)-adj(b):((a===avoid)!==(b===avoid)?(a===avoid?1:-1):a-b));   // ties: the avoided table loses, then lowest number
   if(!tables.length) return{tableNum:null,seatNum:null};
+  if(rnd){
+    const low=adj(tables[0]);
+    let tied=tables.filter(t=>adj(t)===low), rest=tables.filter(t=>adj(t)!==low);
+    if(tied.length>1&&tied.indexOf(avoid)>=0){ rest=[avoid,...rest]; tied=tied.filter(t=>t!==avoid); }   // only fall back to the avoided table if nothing else is as short
+    for(let k=tied.length-1;k>0;k--){ const r=Math.floor(rng()*(k+1)); const tmp=tied[k]; tied[k]=tied[r]; tied[r]=tmp; }
+    tables=[...tied,...rest];
+  }
   for(let ti=0;ti<tables.length;ti++){
     const tNum=tables[ti];
+    const free=[];
     for(let s=1;s<=seatsPerTable;s++){
       const lk=seatLocks[tNum+'-'+s];
       if(lk==='reg'||lk==='all') continue;
-      if(!active.find(p=>p.tableNum===tNum&&p.seatNum===s)) return{tableNum:tNum,seatNum:s};
+      if(!active.find(p=>p.tableNum===tNum&&p.seatNum===s)) free.push(s);
     }
+    if(free.length) return{tableNum:tNum,seatNum:rnd?free[Math.floor(rng()*free.length)]:free[0]};
   }
   return{tableNum:null,seatNum:null};
 }
+/* The player's most recent bust (same normalised name, newest bustedAt): their last table, so a re-entry can avoid it. null for a first entry. */
+function lastBustFor(players, name){
+  const k=normName(name); let best=null;
+  (players||[]).forEach(p=>{ if(p.status==='busted'&&normName(p.name)===k&&(best===null||(p.bustedAt||0)>(best.bustedAt||0))) best=p; });
+  return best;
+}
+function lastBustTableFor(players, name){ const b=lastBustFor(players,name); return b&&b.prevTableNum!=null?b.prevTableNum:null; }
 
 // ---SHARED:computeBreakAssignments:START---
 // Table-break seat-reassignment. Kept plain ES5 (var/function, no arrow fns,
