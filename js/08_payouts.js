@@ -102,7 +102,8 @@ function PayoutsView({tournament, activePlayers, onUpdate, onPublish, onUnpublis
     if(!pl.length) return {text:'not in this tournament',color:'#c87a3a'};
     const busted=pl.filter(p=>p.status==='busted').sort((a,b)=>(a.bustPosition||9999)-(b.bustPosition||9999))[0];
     if(!busted) return {text:'still in',color:'#527a5c'};
-    const paid=(tournament.payoutTable||[]).find(r=>(r.position||0)===busted.bustPosition&&(r.amount||0)>0);
+    const _rp=resolvePlacePayouts(tournament)[busted.id];
+    const paid=(_rp&&_rp.split)?(_rp.amount>0):(tournament.payoutTable||[]).find(r=>(r.position||0)===busted.bustPosition&&(r.amount||0)>0);
     return paid?{text:'cashed '+busted.bustPosition+' + bag',color:'#3dba6f'}:{text:'bag only \u00b7 busted '+busted.bustPosition,color:'#c8973a'};
   }
   function syncBagTotal(winners){
@@ -210,7 +211,7 @@ function PayoutsView({tournament, activePlayers, onUpdate, onPublish, onUnpublis
           return {...r, pct, amount:Math.floor(pct/100*payoutPrizePool/payoutMultiple)*payoutMultiple};
         } else {
           const v=parseFloat(raw);
-          const amount=isNaN(v)?r.amount:Math.round(v/payoutMultiple)*payoutMultiple;
+          const amount=isNaN(v)?r.amount:Math.round(v);  // a typed amount keeps its whole-dollar value (only generate/import/pool change round to S$100/S$50)
           return {...r, amount, pct:payoutPrizePool>0?Math.round(amount/payoutPrizePool*10000)/100:0};
         }
       });
@@ -237,34 +238,24 @@ function PayoutsView({tournament, activePlayers, onUpdate, onPublish, onUnpublis
     if(raw!==undefined&&raw!=='') updateRow(i,field,raw);
   }
 
+  // + Add position appends one row (next place, 0%, S$0); x deletes only that row and renumbers the ones below.
+  // Neither rebuilds the table, so an imported structure (or hand edits) stay as they are. Recalc and Import are the only rebuilds.
   function addRow() {
-    if (!guardImported()) return;
-    const newPlaces = rows.length + 1;
-    const newRows = generatePayoutRows(entries, payoutPrizePool, isMBEvent, newPlaces);
-    if (newRows.length === newPlaces) {
-      setRows(newRows); onUpdate({payoutPoolBasis:payoutPrizePool,payoutTable:newRows,...srcReset});
-    } else {
-      // Fallback: just append a blank row and redistribute
-      setRows(rs=>{
-        const r=[...rs,{position:rs.length+1,pct:0,amount:0}];
-        onUpdate({payoutPoolBasis:payoutPrizePool,payoutTable:r,...srcReset}); return r;
-      });
-    }
+    const nr = [...rows, {position:rows.length+1, pct:0, amount:0, ...(tournament.dealMade?{dealAmount:0}:{})}];
+    setRows(nr);
+    onUpdate({payoutPoolBasis:payoutPrizePool,payoutTable:nr});
   }
 
   function removeRow(i) {
-    if (!guardImported()) return;
-    const newPlaces = rows.length - 1;
-    if (newPlaces < 1) return;
-    const newRows = generatePayoutRows(entries, payoutPrizePool, isMBEvent, newPlaces);
-    if (newRows.length === newPlaces) {
-      setRows(newRows); onUpdate({payoutPoolBasis:payoutPrizePool,payoutTable:newRows,...srcReset});
-    } else {
-      setRows(rs=>{
-        const r=rs.filter((_,j)=>j!==i).map((x,j)=>({...x,position:j+1}));
-        onUpdate({payoutPoolBasis:payoutPrizePool,payoutTable:r,...srcReset}); return r;
-      });
-    }
+    if (rows.length<=1) return;
+    const pos = rows[i].position||(i+1);
+    const nr = rows.filter((_,j)=>j!==i).map((r,j)=>({...r,position:j+1}));
+    setRows(nr);
+    // A split that reaches the deleted place (or sits below it) no longer lines up with the rows: drop it and say so.
+    const hit = resolveSplitGroups({...tournament,payoutTable:rows}).filter(g=>g.to>=pos);
+    const keep = (tournament.payoutSplits||[]).filter(sp=>!hit.some(g=>g.from===sp.position&&g.count===sp.count));
+    const extra = hit.length ? {payoutSplits:keep,activityLog:[...(tournament.activityLog||[]),...hit.map(g=>({ts:Date.now(),type:'payout',detail:'Payout split '+fmt.ordinal(g.from)+'= removed (payout row '+fmt.ordinal(pos)+' deleted): '+g.names.join(' / ')}))]} : {};
+    onUpdate({payoutPoolBasis:payoutPrizePool,payoutTable:nr,...extra});
   }
 
   const totalPaid = rows.reduce((s,r)=>s+(r.amount||0),0);
@@ -286,6 +277,33 @@ function PayoutsView({tournament, activePlayers, onUpdate, onPublish, onUnpublis
     (positionNames[pos]=positionNames[pos]||[]).push(n);
   });
   const winnerName = getWinnerName(tournament.players);
+
+  /* ---- Split places: N players out in the same hand share the prize of the places they occupy ---- */
+  const splitGroups = resolveSplitGroups({...tournament,payoutTable:rows});
+  const splitHead = {}, splitMember = {};
+  splitGroups.forEach(g=>{ splitHead[g.from]=g; for(let q=g.from+1;q<=g.to;q++) splitMember[q]=g; });
+  const splitRemainder = splitGroups.reduce((a,g)=>a+(tournament.dealMade?g.dealRemainder:g.remainder),0);
+  const oneBusted = pos => (positionNames[pos]||[]).length===1;
+  function confirmPublished(){ return !tournament.payoutsPublished || window.confirm('Payouts are published. This changes what players and the screens see. Apply?'); }
+  function logSplit(detail){ return [...(tournament.activityLog||[]),{ts:Date.now(),type:'payout',detail}]; }
+  function splitDown(pos){
+    const g = splitHead[pos];
+    const start = g?g.from:pos, count = g?g.count+1:2, last = start+count-1;
+    if (!confirmPublished()) return;
+    let tbl = rows;
+    while (tbl.length<last) tbl = [...tbl,{position:tbl.length+1,pct:0,amount:0,...(tournament.dealMade?{dealAmount:0}:{})}];
+    if (tbl!==rows) setRows(tbl);
+    const preview = resolveSplitGroups({...tournament,payoutTable:tbl,payoutSplits:[{position:start,count}]})[0];
+    const splits = [...(tournament.payoutSplits||[]).filter(sp=>sp.position!==start),{position:start,count}].sort((a,b)=>a.position-b.position);
+    const share = preview?(tournament.dealMade?preview.dealShare:preview.share):0, comb = preview?(tournament.dealMade?preview.dealCombined:preview.combined):0;
+    const names = preview?preview.names.join(' / '):'';
+    onUpdate({payoutTable:tbl,payoutPoolBasis:payoutPrizePool,payoutSplits:splits,activityLog:logSplit('Payout split: '+fmt.ordinal(start)+'= '+names+' (places '+start+'-'+last+', '+fmt.currency(comb)+' combined, '+fmt.currency(share)+' each)')});
+  }
+  function unsplit(g){
+    if (!confirmPublished()) return;
+    const splits = (tournament.payoutSplits||[]).filter(sp=>!(sp.position===g.from&&sp.count===g.count));
+    onUpdate({payoutSplits:splits,activityLog:logSplit('Payout split removed: '+fmt.ordinal(g.from)+'= '+g.names.join(' / ')+' (places '+g.from+'-'+g.to+', was '+fmt.currency(tournament.dealMade?g.dealShare:g.share)+' each)')});
+  }
 
   const [committedIds,setCommittedIds] = useState(()=>getCommittedTournamentIds());
   const [isCommitting,setIsCommitting] = useState(false);
@@ -531,6 +549,7 @@ function PayoutsView({tournament, activePlayers, onUpdate, onPublish, onUnpublis
           <span style={{color:Math.abs(diff)<100?'#3dba6f':diff>0?'#c8973a':'#e05a5a',fontWeight:600}}>
             {Math.abs(diff)<100?'✓ Balanced':diff>0?`${fmt.currency(diff)} unallocated`:`${fmt.currency(-diff)} over budget`}
           </span>
+          {splitRemainder>0&&<><span>·</span><span style={{color:'#c8973a',fontWeight:600}}>{`Split rounding ${fmt.currency(splitRemainder)} not paid out`}</span></>}
         </div>
 
         {/* Payout table */}
@@ -544,9 +563,9 @@ function PayoutsView({tournament, activePlayers, onUpdate, onPublish, onUnpublis
                   <th style={{width:tournament.dealMade?'8%':'10%'}}>Place</th>
                   <th style={{width:tournament.dealMade?'18%':'20%'}}>Player</th>
                   <th style={{width:tournament.dealMade?'12%':'16%'}}>%</th>
-                  <th style={{width:tournament.dealMade?'25%':'39%'}}>Amount (S$)</th>
+                  <th style={{width:tournament.dealMade?'25%':'31%'}}>Amount (S$)</th>
                   {tournament.dealMade&&<th style={{width:'25%',color:'#c8973a'}}>Deal (S$)</th>}
-                  <th style={{width:tournament.dealMade?'12%':'15%'}}></th>
+                  <th style={{width:tournament.dealMade?'12%':'23%'}}></th>
                 </tr>
               </thead>
               <tbody>
@@ -556,10 +575,13 @@ function PayoutsView({tournament, activePlayers, onUpdate, onPublish, onUnpublis
                   const namesHere=pos===1?(winnerName?[winnerName]:[]):(positionNames[pos]||[]);
                   const collision=namesHere.length>1;
                   const finishedName=namesHere.length===1?namesHere[0]:null;
+                  const sHead=splitHead[pos], sMember=splitMember[pos];
+                  const nextIsHead=!!splitHead[pos+1]||!!splitMember[pos+1];
+                  const canSplit=!sMember&&pos>=2&&(sHead?(oneBusted(sHead.to+1)&&!splitHead[sHead.to+1]&&!splitMember[sHead.to+1]):(oneBusted(pos)&&oneBusted(pos+1)&&!nextIsHead));
                   return (
-                  <tr key={i} style={{borderBottom:'1px solid #0a1412'}}>
-                    <td style={{color:posColor(i),fontWeight:i<3?600:400,padding:'7px 14px'}}>{posLabel(i)}</td>
-                    <td style={{padding:'7px 14px',color:collision?'#e05a5a':finishedName?'#b2d4ba':'#3a5a42',fontWeight:collision?700:finishedName?600:400,fontSize:13}} title={collision?namesHere.join(', '):undefined}>{collision?`${namesHere.length} players (!)`:(finishedName||'—')}</td>
+                  <tr key={i} style={{borderBottom:'1px solid #0a1412',opacity:sMember?0.55:1}}>
+                    <td style={{color:posColor(i),fontWeight:i<3?600:400,padding:'7px 14px'}}>{posLabel(i)}{sHead?'=':''}</td>
+                    <td style={{padding:'7px 14px',color:sMember?'#527a5c':collision?'#e05a5a':sHead?'#b2d4ba':finishedName?'#b2d4ba':'#3a5a42',fontWeight:sMember?400:collision?700:(sHead||finishedName)?600:400,fontSize:13,whiteSpace:'normal',fontStyle:sMember?'italic':'normal'}} title={collision?namesHere.join(', '):undefined}>{sMember?`split with ${fmt.ordinal(sMember.from)}`:sHead?sHead.names.join(' / '):collision?`${namesHere.length} players (!)`:(finishedName||'—')}</td>
                     <td style={{padding:'4px 14px'}}>
                       <div style={{display:'flex',alignItems:'center',gap:4}}>
                         <input type="number" step="0.1" min="0" max="100"
@@ -579,6 +601,7 @@ function PayoutsView({tournament, activePlayers, onUpdate, onPublish, onUnpublis
                           onBlur={()=>commitRow(i,'amount')}
                           onKeyDown={e=>{if(e.key==='Enter')commitRow(i,'amount');}}/>
                       </div>
+                      {sHead&&<div style={{marginTop:3,fontSize:12,color:'#3dba6f',fontWeight:700}}>{fmt.currency(sHead.share)} each<div style={{fontSize:10,color:'#527a5c',fontWeight:400}}>{fmt.currency(sHead.combined)} combined ({fmt.ordinal(sHead.from)}-{fmt.ordinal(sHead.to)})</div></div>}
                     </td>
                     {tournament.dealMade&&<td style={{padding:'4px 14px'}}>
                       <div style={{display:'flex',alignItems:'center',gap:4}}>
@@ -591,7 +614,7 @@ function PayoutsView({tournament, activePlayers, onUpdate, onPublish, onUnpublis
                             const raw=rows[i].dealAmount_raw;
                             if(raw!==undefined&&raw!==''){
                               const v=parseFloat(raw);
-                              const dealAmount=isNaN(v)?rows[i].dealAmount:Math.round(v/100)*100;
+                              const dealAmount=isNaN(v)?rows[i].dealAmount:Math.round(v);
                               setRows(rs=>{const upd=rs.map((r2,j)=>j!==i?r2:{...r2,dealAmount,dealAmount_raw:undefined});onUpdate({payoutPoolBasis:payoutPrizePool,payoutTable:upd});return upd;});
                             } else {
                               setRows(rs=>rs.map((r2,j)=>j!==i?r2:{...r2,dealAmount_raw:undefined}));
@@ -599,8 +622,11 @@ function PayoutsView({tournament, activePlayers, onUpdate, onPublish, onUnpublis
                           }}
                           onKeyDown={e=>{if(e.key==='Enter')e.target.blur();}}/>
                       </div>
+                      {sHead&&<div style={{marginTop:3,fontSize:12,color:'#c8973a',fontWeight:700}}>{fmt.currency(sHead.dealShare)} each<div style={{fontSize:10,color:'#8a6a2a',fontWeight:400}}>{fmt.currency(sHead.dealCombined)} combined</div></div>}
                     </td>}
-                    <td style={{padding:'4px 10px'}}>
+                    <td style={{padding:'4px 10px',whiteSpace:'nowrap'}}>
+                      {sHead&&<button className="btn-sec" style={{padding:'2px 8px',fontSize:11,marginRight:6,color:'#c8973a',borderColor:'#4a2c1a'}} title="Remove this split" onClick={()=>unsplit(sHead)}>{fmt.ordinal(sHead.from)}= ×</button>}
+                      {canSplit&&<button className="btn-sec" style={{padding:'2px 8px',fontSize:11,marginRight:6}} title={sHead?'Add the next place to this split':'Split this place with the next one (eliminated in the same hand)'} onClick={()=>splitDown(pos)}>Split ↓</button>}
                       <button className="del-row-btn" onClick={()=>removeRow(i)}>✕</button>
                     </td>
                   </tr>

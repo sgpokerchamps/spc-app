@@ -76,6 +76,7 @@ function buildTournamentPayload(tournament) {
         bustedCountries:(()=>{const m={};tournament.players.forEach(p=>{if(p.status==='busted'&&p.country)m[p.name]=p.country;});return m;})(),
         chipsInPlay:tournament.chipsInPlay||(cumE*(tournament.stack||0)),
         payoutTable:effectivePayoutTable(tournament),
+        payoutSplits:resolveSplitGroups(tournament).map(g=>({from:g.from,to:g.to,count:g.count,names:g.names,share:g.share,dealShare:tournament.dealMade?g.dealShare:null})),
         satellite:satelliteBroadcast(tournament),
         dealMade:tournament.dealMade||false,
         regLog:(tournament.regLog||[]).slice(0,1000).map(r=>{const lv=tournament.players.find(p=>p.name===r.name&&p.status==='active');return{...r,tableNum:lv&&lv.tableNum?lv.tableNum:r.tableNum,seatNum:lv&&lv.seatNum?lv.seatNum:r.seatNum};}),
@@ -134,8 +135,9 @@ function App() {
     setLive(prev=>{
       const cur=prev[id];
       if(!cur){console.warn('updateEvent: event not live, update dropped',id);return prev;}
-      const next=typeof updater==='function'?updater(cur):updater;
-      if(!next||next===cur) return prev;
+      const next0=typeof updater==='function'?updater(cur):updater;
+      if(!next0||next0===cur) return prev;
+      const next=prunePayoutSplits(cur,next0);  // drop a payout split whose busts were undone/changed (logged)
       return {...prev,[id]:next};
     });
   },[]);

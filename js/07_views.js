@@ -564,14 +564,26 @@ function buildDisplayModel(t) {
       const pp=t.prizePool||0;
       if(e>0&&pp>0) src=generatePayoutRows(e,pp,t.eventType==='mysteryBounty');
     }
+    // Split places (players out in the same hand share the prize): one row at the best place, the shared amount and both names.
+    const _grp=resolveSplitGroups(t);
+    if(_grp.length){
+      const _out=[];
+      src.forEach(r=>{const _pos=r.position||0;const _g=_grp.find(x=>_pos>=x.from&&_pos<=x.to);if(!_g){_out.push(r);return;}if(_pos===_g.from)_out.push({...r,amount:_g.share,split:_g});});
+      src=_out;
+    }
     let i=0;
     while(i<src.length){
       let j=i;
-      while(j+1<src.length&&src[j+1].amount===src[i].amount) j++;
+      while(j+1<src.length&&src[j+1].amount===src[i].amount&&!src[j+1].split&&!src[i].split) j++;
+      const pi=src[i].position||(i+1), pj=src[j].position||(j+1);
+      if(src[i].split){
+        rows.push({label:fmt.ordinal(pi)+'=',text:fmt.currency(src[i].amount)+' each',names:src[i].split.names.join(' / '),top:pi<=3?pi-1:-1});
+        i=j+1;continue;
+      }
       const label=i===j
-        ?(i===0?'1st':i===1?'2nd':i===2?'3rd':`${i+1}th`)
-        :`${i+1}${i===0?'st':i===1?'nd':i===2?'rd':'th'}–${j+1}${j===0?'st':j===1?'nd':j===2?'rd':'th'}`;
-      rows.push({label,text:fmt.currency(src[i].amount),top:i<3?i:-1});
+        ?(pi===1?'1st':pi===2?'2nd':pi===3?'3rd':`${pi}th`)
+        :`${pi}${pi===1?'st':pi===2?'nd':pi===3?'rd':'th'}–${pj}${pj===1?'st':pj===2?'nd':pj===3?'rd':'th'}`;
+      rows.push({label,text:fmt.currency(src[i].amount),top:pi<=3?pi-1:-1});
       i=j+1;
     }
   }
@@ -635,6 +647,7 @@ function ClockFace({model,secs,page}) {
         </div>
         {pageRows.map((p,i)=>(
           <div key={i} style={{textAlign:'right',display:'flex',alignItems:'baseline',justifyContent:'flex-end',gap:'0.6vw'}}>
+            {p.names&&<span style={{fontSize:'1vw',color:'rgba(255,255,255,0.45)'}}>{p.names}</span>}
             <span style={{fontSize:'1.2vw',color:'rgba(255,255,255,0.5)',letterSpacing:'0.1em',textTransform:'uppercase'}}>{p.label}</span>
             <span style={{fontFamily:"'Rajdhani',sans-serif",fontSize:p.top===0?'3vw':p.top===1?'2.5vw':p.top===2?'2.2vw':'1.9vw',fontWeight:700,color:p.top>=0?posColors[p.top]:'#b2d4ba'}}>{p.text}</span>
           </div>

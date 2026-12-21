@@ -76,6 +76,69 @@ function getFinishingPositions(players) {
   });
   return positions;
 }
+/* ---- Split places (players eliminated in the same hand share the prize of the places they occupy) ----
+   bustPosition stays sequential on the player records (undo bust, phantom-bust removal and the floor all assume that).
+   The split lives on the tournament: payoutSplits = [{position:P, count:N}] means places P..P+N-1 share. Everything that
+   turns places into money (commit payload, POTY points, report, floor, screens, Payouts tab) goes through these two helpers.
+   resolveSplitGroups(t): the valid splits, each {from,to,count,names,ids,combined,share,remainder,dealCombined,dealShare,dealRemainder}.
+   A split is only valid while every place P..P+N-1 has exactly one finishing player (same resolution as getFinishingPositions,
+   so re-entries are handled); shares are the combined amount divided by N, rounded DOWN to the whole dollar. */
+function resolveSplitGroups(t) {
+  if (!t || isSatellite(t) || !(t.payoutSplits && t.payoutSplits.length)) return [];
+  const rowAt = {};
+  (t.payoutTable||[]).forEach((r,i)=>{ rowAt[r.position||i+1] = r; });
+  const amt = q => { const r=rowAt[q]; return r ? (Number(r.amount)||0) : 0; };
+  const dealAmt = q => { const r=rowAt[q]; return r ? (r.dealAmount!=null ? (Number(r.dealAmount)||0) : (Number(r.amount)||0)) : 0; };
+  const fin = getFinishingPositions(t.players);
+  const byPos = {};
+  Object.keys(fin).forEach(n=>{ (byPos[fin[n].position]=byPos[fin[n].position]||[]).push({name:n,id:fin[n].id}); });
+  const out = []; let lastTo = 0;
+  t.payoutSplits.slice().sort((a,b)=>a.position-b.position).forEach(sp=>{
+    const from = Number(sp.position), count = Number(sp.count);
+    if (!(from>=2) || !(count>=2) || from<=lastTo) return;
+    const to = from+count-1, members = [];
+    for (let q=from;q<=to;q++) { const at=byPos[q]; if (!at||at.length!==1) return; members.push(at[0]); }
+    let combined=0, dealCombined=0;
+    for (let q=from;q<=to;q++) { combined+=amt(q); dealCombined+=dealAmt(q); }
+    const share = Math.floor(combined/count), dealShare = Math.floor(dealCombined/count);
+    out.push({from,to,count,names:members.map(m=>m.name),ids:members.map(m=>m.id),combined,share,remainder:combined-share*count,dealCombined,dealShare,dealRemainder:dealCombined-dealShare*count});
+    lastTo = to;
+  });
+  return out;
+}
+/* The money each finished player is owed for their place: { [playerId]: {position, amount, dealAmount, split:{from,to,count}|null} }.
+   dealAmount is null unless a deal was made (and, for a plain place, the row has one). A split player gets the shared amount at the
+   best place of the split. Players who have not finished (active, or never busted) are not in the map. */
+function resolvePlacePayouts(t) {
+  const out = {};
+  if (!t || isSatellite(t)) return out;
+  const rowAt = {};
+  effectivePayoutTable(t).forEach((r,i)=>{ rowAt[r.position||i+1] = r; });
+  const fin = getFinishingPositions(t.players);
+  Object.keys(fin).forEach(n=>{
+    const f = fin[n], row = rowAt[f.position]||null;
+    out[f.id] = {position:f.position, amount:row?(row.amount||0):0, dealAmount:(t.dealMade&&row&&row.dealAmount!=null)?row.dealAmount:null, split:null};
+  });
+  resolveSplitGroups(t).forEach(g=>{
+    g.ids.forEach(id=>{ out[id] = {position:g.from, amount:g.share, dealAmount:t.dealMade?g.dealShare:null, split:{from:g.from,to:g.to,count:g.count}}; });
+  });
+  return out;
+}
+/* Drop any split that is no longer valid after a state change (a bust undone, a player removed, positions shifted by a
+   phantom-bust removal), and say so in the activity log. Pure; returns `next` itself when nothing changes. Called from
+   updateEvent, so it covers every path (desk, floor, undo, remove). */
+function prunePayoutSplits(prev, next) {
+  if (!next || !next.payoutSplits || !next.payoutSplits.length) return next;
+  const valid = resolveSplitGroups(next);
+  const keep = next.payoutSplits.filter(sp=>valid.some(g=>g.from===Number(sp.position)&&g.count===Number(sp.count)));
+  if (keep.length===next.payoutSplits.length) return next;
+  const before = prev ? resolveSplitGroups(prev) : [];
+  const lines = next.payoutSplits.filter(sp=>keep.indexOf(sp)<0).map(sp=>{
+    const g = before.find(b=>b.from===Number(sp.position)&&b.count===Number(sp.count));
+    return {ts:Date.now(), type:'payout', detail:'Payout split '+fmt.ordinal(Number(sp.position))+'= removed automatically (a bust in places '+sp.position+'-'+(Number(sp.position)+Number(sp.count)-1)+' was undone or changed)'+(g?': '+g.names.join(' / '):'')};
+  });
+  return {...next, payoutSplits:keep, activityLog:[...(next.activityLog||[]), ...lines]};
+}
 // The winner never busts, so there is no bustPosition/status marker for 1st place anywhere in the
 // data model - the only real signal is that exactly one active player remains.
 function getWinnerName(players) {
@@ -700,6 +763,7 @@ function generateTournamentReportHTML(t) {
     // Build position→amount lookup for standings
     const payoutMap={};
     payouts.forEach(p=>{payoutMap[p.position]=p;});
+    const _splitMap=resolvePlacePayouts(t);
     const html=`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${t.name||'Tournament'} Report</title>
 <style>body{font-family:Arial,sans-serif;max-width:800px;margin:0 auto;padding:20px;color:#222}
 h1{font-size:24px;margin-bottom:4px}h2{font-size:16px;margin-top:24px;border-bottom:2px solid #333;padding-bottom:4px}
@@ -721,7 +785,7 @@ td{padding:6px 10px;border-bottom:1px solid #eee}.r{text-align:right}
 ${t.extraBagWinners&&t.extraBagWinners.length>0?`<h2>Extra Bag Winners</h2><table><tr><th>Player</th><th>Country</th><th>Bags</th><th class="r">Amount</th></tr>${t.extraBagWinners.map(w=>`<tr><td>${w.name}</td><td>${w.country||'—'}</td><td>×${w.bags} (${w.totalQualifications} flights)</td><td class="r amt">S$${(w.bags*1500).toLocaleString()}</td></tr>`).join('')}</table>`:''}
 <h2>Final Standings</h2><table><tr><th>#</th><th>Player</th><th>Country</th><th>Status</th><th class="r">Payout (S$)</th></tr>
 ${active>0?t.players.filter(p=>p.status==='active').map(p=>{const po=payouts.find(x=>(x.position||0)===1);return`<tr><td>—</td><td>${p.name}</td><td>${p.country||'—'}</td><td>Active</td><td class="r">${_sat&&active<=_sat.seats?'Seat':''}</td></tr>`;}).join(''):''}
-${standings.map(p=>{const po=payoutMap[p.bustPosition];const amt=po?po.amount:0;return`<tr><td>${p.bustPosition||'—'}</td><td>${p.name}</td><td>${p.country||'—'}</td><td>Eliminated</td><td class="r${po?' amt':''}">${_sat&&p.bustPosition&&p.bustPosition<=_sat.seats?'Seat':po?'S$'+amt.toLocaleString():''}</td></tr>`;}).join('')}
+${standings.map(p=>{const _rp=_splitMap[p.id];const _isSplit=!!(_rp&&_rp.split);const po=_isSplit?{amount:(t.dealMade&&_rp.dealAmount!=null)?_rp.dealAmount:_rp.amount}:payoutMap[p.bustPosition];const amt=po?po.amount:0;return`<tr><td>${_isSplit?_rp.position+'=':(p.bustPosition||'—')}</td><td>${p.name}</td><td>${p.country||'—'}</td><td>Eliminated</td><td class="r${po?' amt':''}">${_sat&&p.bustPosition&&p.bustPosition<=_sat.seats?'Seat':po?'S$'+amt.toLocaleString():''}</td></tr>`;}).join('')}
 </table></body></html>`;
     return html;
 }
@@ -873,8 +937,11 @@ function validateCommitPayload(payload,t){
     if(r.bust_position==null) return;
     (namesByPos[r.bust_position]=namesByPos[r.bust_position]||[]).push(r.player_name);
   });
+  // A declared split (places P..P+N-1 shared) legitimately commits N players at position P; any other duplicate is still an error.
+  const splitAt={};
+  resolveSplitGroups(t).forEach(g=>{splitAt[g.from]=g.count;});
   Object.entries(namesByPos).forEach(([pos,names])=>{
-    if(names.length>1) err('Position '+pos+' is assigned to '+names.length+' players: '+names.join(', '));
+    if(names.length>1&&splitAt[pos]!==names.length) err('Position '+pos+' is assigned to '+names.length+' players: '+names.join(', '));
   });
 
   // Placeholder / dummy entries ("001", "ab") that were never replaced with a real name.
@@ -929,17 +996,19 @@ function buildTournamentCommitPayload(t) {
 
   const bounties=t.bounties||{};
 
+  const placePay=resolvePlacePayouts(t);
   const busted=t.players.filter(p=>p.status==='busted').sort((a,b)=>(a.bustPosition||9999)-(b.bustPosition||9999));
   busted.forEach(p=>{
     const payoutRow=payoutMap[p.bustPosition]||null;
     const payoutAmt=payoutRow?(payoutRow.amount||0):0;
+    const sp=(placePay[p.id]&&placePay[p.id].split)?placePay[p.id]:null;  // split place: shared amount, recorded at the best place
     results.push({
       member_id:memberIdFor(p.name),
       player_name:canon(p.name),
       country:p.country||null,
-      bust_position:p.bustPosition||null,
-      payout_amount:payoutAmt,
-      payout_amount_deal:(t.dealMade&&payoutRow&&payoutRow.dealAmount!=null)?payoutRow.dealAmount:null,
+      bust_position:sp?sp.position:(p.bustPosition||null),
+      payout_amount:sp?sp.amount:payoutAmt,
+      payout_amount_deal:sp?sp.dealAmount:((t.dealMade&&payoutRow&&payoutRow.dealAmount!=null)?payoutRow.dealAmount:null),
       extra_bag_amount:0,
       bounty_amount:bounties[p.id]||0,
       reentry_count:reentryCountByName[p.name]||0,
