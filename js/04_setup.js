@@ -30,6 +30,9 @@ function SetupScreen({eventType,onBack,onStart,takenTables}) {
   function toggleTable(n){if(_taken[n]!=null)return;setSelectedTables(s=>s.includes(n)?s.filter(x=>x!==n):[...s,n].sort((a,b)=>a-b));}
   const _tpl=window._importedTemplate&&window._importedTemplate.eventType===eventType?window._importedTemplate:null;
   useEffect(()=>{ window._importedTemplate=null; },[]);
+  const [reentryOv,setReentryOv]=useState(_tpl&&_tpl.reentryUntilLevel!=null?_tpl.reentryUntilLevel:null);
+  const [structNote,setStructNote]=useState('');
+  const [openIns,setOpenIns]=useState(null);
   const [structure,setStructure]=useState((_tpl&&_tpl.structure?_tpl.structure:STRUCTURES[eventType]||STRUCTURES.miniRoller).map((r,i)=>({...r,_id:i})));
   const isD2=eventType==='me_d2';
   const [parentIds,setParentIds]=useState([]);
@@ -38,13 +41,25 @@ function SetupScreen({eventType,onBack,onStart,takenTables}) {
   const d2Flights=isD2?getIndex().filter(x=>x.eventType&&x.eventType.startsWith('me_')&&x.eventType!=='me_d2').map(x=>({id:x.id,name:x.name,t:loadT(x.id)})).filter(f=>f.t):[];
   const derived=isD2&&parentIds.length?deriveInheritance(d2Flights.filter(f=>parentIds.includes(f.id)).map(f=>f.t),aliases,splits):null;
 
-  function updRow(idx,field,val){setStructure(s=>s.map((r,i)=>i===idx?{...r,[field]:field==='isBreak'?val:Number(val)}:r));}
+  /* Structure edits use the shared operations in 02_utils.js (same code as the live Blinds tab): insert a level/break after any row,
+     delete a row, edit a value or a break's note. Levels renumber in order; the late-reg level and the re-entry limit follow their level. */
+  function setupOp(kind,...args){
+    const r=structureOp(kind,{structure,eventType,reentryUntilLevel:reentryOv,reg:{lateRegLevel:lateReg===''?null:+lateReg}},args);
+    if(!r.ok){alert(r.error);return false;}
+    setStructure(r.t.structure);
+    if(r.t.reg.lateRegLevel!==(lateReg===''?null:+lateReg)) setLateReg(r.t.reg.lateRegLevel==null?'':r.t.reg.lateRegLevel);
+    if(r.t.reentryUntilLevel!=null&&r.t.reentryUntilLevel!==reentryOv) setReentryOv(r.t.reentryUntilLevel);
+    setStructNote(r.notes.join(' - '));
+    return true;
+  }
+  function updRow(idx,field,val){ setupOp('edit',idx,{[field]:val}); }
   function addLevel(){
     const last=structure.filter(r=>!r.isBreak).slice(-1)[0]||{level:0,sb:1000,bb:2000,ante:2000,mins:30};
-    setStructure(s=>[...s,{level:(last.level||0)+1,sb:last.sb*2,bb:last.bb*2,ante:last.ante?last.ante*2:0,mins:last.mins,_id:Math.random()}]);
+    setupOp('insert',structure.length-1,{sb:last.sb*2,bb:last.bb*2,ante:last.ante?last.ante*2:0,mins:last.mins});
   }
-  function addBreak(){setStructure(s=>[...s,{isBreak:true,mins:15,note:'',_id:Math.random()}]);}
-  function removeRow(idx){setStructure(s=>s.filter((_,i)=>i!==idx));}
+  function addBreak(){setupOp('insert',structure.length-1,{isBreak:true,mins:15,note:''});}
+  function removeRow(idx){setupOp('delete',idx);}
+  function insertAt(afterIdx,row){ if(setupOp('insert',afterIdx,row)) setOpenIns(null); }
 
   return(
     <div className="setup">
@@ -55,7 +70,7 @@ function SetupScreen({eventType,onBack,onStart,takenTables}) {
           onClick={()=>{
             const tpl={_spcExport:'template',_version:1,name,spcSeries,eventType,buyin,prizeComponent:prizeComp,
               adminFeePercent:adminFee,guarantee,itmPercent:itmPct,stack,maxTables,seatsPerTable:seats,
-              structure,lateRegLevel:lateReg===''?null:+lateReg,bountyAmount:isMB?bountyAmt:0,...(isSat?{seatValue,guaranteedSeats}:{})};
+              structure,lateRegLevel:lateReg===''?null:+lateReg,...(reentryOv!=null?{reentryUntilLevel:reentryOv}:{}),bountyAmount:isMB?bountyAmt:0,...(isSat?{seatValue,guaranteedSeats}:{})};
             const blob=new Blob([JSON.stringify(tpl,null,2)],{type:'application/json'});
             const url=URL.createObjectURL(blob);
             const a=document.createElement('a');
@@ -184,15 +199,17 @@ function SetupScreen({eventType,onBack,onStart,takenTables}) {
               {parentIds.length===0&&<div style={{marginTop:6,fontSize:11,color:'#c8973a'}}>Tick at least one flight to carry survivors forward.</div>}
             </div>
           )}
-          <button className="start-btn" onClick={()=>{if(!selectedTables.length){alert('Pick at least one table.');return;}if(isD2&&!derived&&!confirm('No flights are ticked, so Day 2 will start with no players. Continue?'))return;onStart({name,spcSeries,buyin,prizeComponent:prizeComp,adminFeePercent:adminFee,guarantee,itmPercent:itmPct,stack,maxTables:selectedTables.length,startTable:selectedTables[0],tableNumbers:selectedTables,seatsPerTable:seats,eventType,structure,inheritedEntries:derived?derived.entries:0,inheritedBusted:derived?derived.busted:0,inheritedPrizePool:derived?derived.prizePool:0,inheritedPlayers:derived?derived.players:[],inheritedStack:0,parents:derived?parentIds:[],parentAliases:aliases,parentSplits:splits,splitNames:derived?derived.splitNames:[],lateRegLevel:lateReg===''?null:+lateReg,bountyAmount:isMB?bountyAmt:0,...(isSat?{seatValue,guaranteedSeats}:{})});}}>Start tournament →</button>
+          <button className="start-btn" onClick={()=>{if(!selectedTables.length){alert('Pick at least one table.');return;}if(structure.some(r=>!(Number(r.mins)>=1))){alert('Every level and break needs at least 1 minute.');return;}if(isD2&&!derived&&!confirm('No flights are ticked, so Day 2 will start with no players. Continue?'))return;onStart({name,spcSeries,buyin,prizeComponent:prizeComp,adminFeePercent:adminFee,guarantee,itmPercent:itmPct,stack,maxTables:selectedTables.length,startTable:selectedTables[0],tableNumbers:selectedTables,seatsPerTable:seats,eventType,structure,inheritedEntries:derived?derived.entries:0,inheritedBusted:derived?derived.busted:0,inheritedPrizePool:derived?derived.prizePool:0,inheritedPlayers:derived?derived.players:[],inheritedStack:0,parents:derived?parentIds:[],parentAliases:aliases,parentSplits:splits,splitNames:derived?derived.splitNames:[],lateRegLevel:lateReg===''?null:+lateReg,...(reentryOv!=null?{reentryUntilLevel:reentryOv}:{}),bountyAmount:isMB?bountyAmt:0,...(isSat?{seatValue,guaranteedSeats}:{})});}}>Start tournament →</button>
         </div>
         <div className="setup-right">
           <div className="section-title">Blind structure <span style={{fontWeight:400,color:'#2a4a35',fontSize:9}}>— editable</span></div>
+          {structNote&&<div style={{fontSize:11,color:'#c8973a',margin:'4px 0 6px'}}>{structNote}</div>}
           <table className="struct-table">
             <thead><tr><th>Level</th><th>SB</th><th>BB</th><th>Ante</th><th>Mins</th><th>Note</th><th></th></tr></thead>
             <tbody>
               {structure.map((row,i)=>(
-                <tr key={row._id??i} className={row.isBreak?'break-row':''}>
+                <React.Fragment key={row._id??i}>
+                <tr className={row.isBreak?'break-row':''}>
                   <td>{row.isBreak?'☕ Break':`Lvl ${row.level}`}</td>
                   <td>{!row.isBreak&&<input className="si" type="number" value={row.sb} onChange={e=>updRow(i,'sb',e.target.value)}/>}</td>
                   <td>{!row.isBreak&&<input className="si" type="number" value={row.bb} onChange={e=>updRow(i,'bb',e.target.value)}/>}</td>
@@ -201,6 +218,14 @@ function SetupScreen({eventType,onBack,onStart,takenTables}) {
                   <td>{row.isBreak&&<input className="si" style={{width:90,color:'#c8973a'}} value={row.note||''} onChange={e=>updRow(i,'note',e.target.value)} placeholder="e.g. Colour Up"/>}</td>
                   <td><button className="del-row-btn" onClick={()=>removeRow(i)}>✕</button></td>
                 </tr>
+                {i<structure.length-1&&(
+                  <tr><td colSpan={7} style={{padding:0}}>
+                    {openIns===i
+                      ?<AddLevelPanel structure={structure} afterIdx={i} title={'Insert after '+structureAfterLabel(row)} verb="Insert" onInsert={insertAt} onCancel={()=>setOpenIns(null)}/>
+                      :<button title="Insert a level or break after this row" onClick={()=>setOpenIns(i)} style={{display:'block',width:'100%',height:14,lineHeight:'10px',fontSize:11,background:'transparent',border:'none',color:'#2a6a3a',cursor:'pointer',opacity:0.55}}>+</button>}
+                  </td></tr>
+                )}
+                </React.Fragment>
               ))}
             </tbody>
           </table>

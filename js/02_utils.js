@@ -520,6 +520,129 @@ function catchUpClock(t, now) {
   while(x&&x.status==='running'&&typeof x.levelEndsAt==='number'&&x.levelEndsAt<=now&&guard<1000){ x=advanceLevelFn(x,x.levelEndsAt); guard++; }
   return x;
 }
+/* ---- Blind structure operations: one implementation for the Setup screen and the live Blinds tab ----
+   Pure: they never mutate their input. `t` is a tournament (live: has currentLevelIdx) or, for Setup, a plain
+   {structure, reg:{lateRegLevel}, eventType, reentryUntilLevel} (no currentLevelIdx = nothing is locked).
+   Each returns {ok:true, t:<new t>, notes:[...]} or {ok:false, error}. Rules:
+   - Level numbers are renumbered in order after any insert/delete (keeping the structure's first level number, so Day 2 stays 13..32). Breaks have no number.
+   - Live: rows before the current row are locked (no insert before, no edit, no delete); the current row cannot be deleted (advance first);
+     inserting directly after the current row is allowed. currentLevelIdx never changes.
+   - Editing the CURRENT row's minutes shifts the running clock (levelEndsAt, never earlier than now) or the paused time by the difference.
+   - The late-registration level (reg.lateRegLevel) and the re-entry limit level (reentryUntilLevel; falls back to the event config) are level
+     NUMBERS, so they are remapped to keep pointing at the same blind level; a note says so.
+   - Live changes are logged in activityLog. */
+function newStructureRowId(){ return 'r'+Math.random().toString(36).slice(2,9); }
+function structureWithIds(structure){ return (structure||[]).map(r=>r._id==null?{...r,_id:newStructureRowId()}:r); }
+function renumberStructure(structure, base){
+  let n=(base||1)-1;
+  return structure.map(r=>{ if(r.isBreak) return r; n++; return r.level===n?r:{...r,level:n}; });
+}
+function structureRowLabel(r){
+  if(!r) return 'the start';
+  if(r.isBreak) return (r.note?r.note+' break':'break')+' ('+r.mins+' min)';
+  return 'Level '+r.level+' ('+Number(r.sb).toLocaleString()+'/'+Number(r.bb).toLocaleString()+')';
+}
+function structureAfterLabel(r){ return !r?'the start':(r.isBreak?(r.note?r.note+' break':'break'):'Level '+r.level); }
+/* Keep a level-number reference (late reg, re-entry limit) on the same blind level. If that level was deleted, use the nearest earlier surviving one. */
+function remapLevelNumber(oldS,newS,lvl){
+  if(lvl==null) return lvl;
+  const oi=oldS.findIndex(r=>!r.isBreak&&r.level===lvl);
+  if(oi<0) return lvl;
+  const k=newS.findIndex(r=>r._id===oldS[oi]._id);
+  if(k>=0) return newS[k].level;
+  for(let i=oi-1;i>=0;i--){ if(oldS[i].isBreak) continue; const j=newS.findIndex(r=>r._id===oldS[i]._id); if(j>=0) return newS[j].level; }
+  const first=newS.find(r=>!r.isBreak); return first?first.level:lvl;
+}
+function reentryUntilOf(t){
+  if(t&&t.reentryUntilLevel!=null) return t.reentryUntilLevel;
+  const cfg=t&&EVENT_CONFIGS[t.eventType]; return cfg?(cfg.reentryUntilLevel||0):0;
+}
+function finishStructureOp(t, oldS, newS, detail){
+  const base=(oldS.find(r=>!r.isBreak)||{level:1}).level||1;
+  newS=renumberStructure(newS,base);
+  const notes=[]; let reg=t.reg, reentry=t.reentryUntilLevel;
+  if(t.reg&&t.reg.lateRegLevel!=null){
+    const nl=remapLevelNumber(oldS,newS,t.reg.lateRegLevel);
+    if(nl!==t.reg.lateRegLevel){ reg={...t.reg,lateRegLevel:nl}; notes.push('Late reg now ends after Level '+nl+' (was '+t.reg.lateRegLevel+')'); }
+  }
+  const rb=reentryUntilOf(t);
+  if(rb>0){
+    const nr=remapLevelNumber(oldS,newS,rb);
+    if(nr!==rb){ reentry=nr; notes.push('Re-entry now closes after Level '+nr+' (was '+rb+')'); }
+  }
+  const live=t.currentLevelIdx!=null;
+  const nt={...t,structure:newS,...(reg!==t.reg?{reg}:{}),...(reentry!==t.reentryUntilLevel&&reentry!=null?{reentryUntilLevel:reentry}:{})};
+  if(live) nt.activityLog=[...(t.activityLog||[]),{ts:Date.now(),type:'clock',detail:detail+(notes.length?'. '+notes.join('. '):'')}];
+  return {ok:true,t:nt,notes};
+}
+function insertStructureRow(t, afterIdx, row){
+  if(!t||!t.structure) return {ok:false,error:'No structure.'};
+  if(t.status==='complete') return {ok:false,error:'The tournament is complete.'};
+  const old=structureWithIds(t.structure);
+  if(!(afterIdx>=-1&&afterIdx<old.length)) return {ok:false,error:'No such position.'};
+  if(t.currentLevelIdx!=null&&afterIdx<t.currentLevelIdx) return {ok:false,error:'Past levels are locked. Insert after the current level or later.'};
+  const id=newStructureRowId();
+  const nr=row.isBreak
+    ?{isBreak:true,mins:Math.max(1,Number(row.mins)||10),note:row.note||'',_id:id}
+    :{level:0,sb:Number(row.sb)||0,bb:Number(row.bb)||0,ante:Number(row.ante)||0,mins:Math.max(1,Number(row.mins)||1),_id:id};
+  const raw=[...old.slice(0,afterIdx+1),nr,...old.slice(afterIdx+1)];
+  const res=finishStructureOp({...t,structure:old},old,raw,'');
+  const made=res.t.structure.find(r=>r._id===id);
+  const detail='Inserted '+structureRowLabel(made)+' after '+structureAfterLabel(afterIdx>=0?old[afterIdx]:null);
+  return finishStructureOp(t,old,res.t.structure,detail);
+}
+function deleteStructureRow(t, idx){
+  if(!t||!t.structure) return {ok:false,error:'No structure.'};
+  if(t.status==='complete') return {ok:false,error:'The tournament is complete.'};
+  const old=structureWithIds(t.structure);
+  if(!(idx>=0&&idx<old.length)) return {ok:false,error:'No such row.'};
+  if(t.currentLevelIdx!=null){
+    if(idx<t.currentLevelIdx) return {ok:false,error:'Past levels are locked.'};
+    if(idx===t.currentLevelIdx) return {ok:false,error:'The current level cannot be deleted. Advance to the next level first.'};
+  }
+  const gone=old[idx];
+  if(!gone.isBreak&&old.filter(r=>!r.isBreak).length<=1) return {ok:false,error:'A structure needs at least one level.'};
+  const raw=old.filter((_,i)=>i!==idx);
+  const detail=gone.isBreak
+    ?'Deleted '+structureRowLabel(gone)+' after '+structureAfterLabel(idx>0?old[idx-1]:null)
+    :'Deleted '+structureRowLabel(gone);
+  return finishStructureOp(t,old,raw,detail);
+}
+function editStructureRow(t, idx, changes, now){
+  if(!t||!t.structure) return {ok:false,error:'No structure.'};
+  if(t.status==='complete') return {ok:false,error:'The tournament is complete.'};
+  const old=structureWithIds(t.structure);
+  if(!(idx>=0&&idx<old.length)) return {ok:false,error:'No such row.'};
+  const live=t.currentLevelIdx!=null;
+  if(live&&idx<t.currentLevelIdx) return {ok:false,error:'Past levels are locked.'};
+  const cur=old[idx]; const nxt={...cur}; const parts=[];
+  Object.keys(changes||{}).forEach(k=>{
+    const v=changes[k];
+    if(k==='note'){ if(cur.isBreak&&String(v)!==(cur.note||'')){ nxt.note=String(v); parts.push('note "'+(cur.note||'')+'" → "'+nxt.note+'"'); } return; }
+    if(k==='mins'){ let m=Math.round(Number(v)); if(!(m>=0)) m=cur.mins; if(live&&m<1) m=1; if(m!==cur.mins){ nxt.mins=m; parts.push('minutes '+cur.mins+' → '+m); } return; }
+    if(!cur.isBreak&&(k==='sb'||k==='bb'||k==='ante')){ const m=Math.max(0,Math.round(Number(v))||0); if(m!==(cur[k]||0)){ nxt[k]=m; parts.push(k.toUpperCase()+' '+(cur[k]||0)+' → '+m); } }
+  });
+  if(!parts.length) return {ok:true,t,notes:[],unchanged:true};
+  const raw=old.map((r,i)=>i===idx?nxt:r);
+  let nt={...t,structure:raw};
+  let adjusted=false;
+  if(live&&idx===t.currentLevelIdx&&nxt.mins!==cur.mins){
+    const delta=(nxt.mins-cur.mins)*60, at=typeof now==='number'?now:Date.now();
+    if(t.status==='running'&&typeof t.levelEndsAt==='number'){
+      const ends=Math.max(at,t.levelEndsAt+delta*1000);
+      nt={...nt,levelEndsAt:ends,timeRemainingSeconds:Math.max(0,Math.ceil((ends-at)/1000))}; adjusted=true;
+    } else {
+      nt={...nt,timeRemainingSeconds:Math.max(0,(t.timeRemainingSeconds||0)+delta)}; adjusted=true;
+    }
+  }
+  const lbl=cur.isBreak?'Break'+(cur.note?' ('+cur.note+')':'')+' after '+structureAfterLabel(idx>0?old[idx-1]:null):'Level '+cur.level;
+  const detail=lbl+' '+parts.join(', ')+(adjusted?' (clock adjusted)':'');
+  const res=finishStructureOp(nt,old,raw,detail);
+  return res;
+}
+function structureOp(kind,t,args){
+  return kind==='insert'?insertStructureRow(t,args[0],args[1]):kind==='delete'?deleteStructureRow(t,args[0]):editStructureRow(t,args[0],args[1],args[2]);
+}
 // ---SHARED:regWindow:START---
 /* Registration rules shared by the desk (browser) and server.js (Node, evaluated from this file).
    reg = {status:'notOpen'|'open'|'closed', lateRegLevel, graceMins, lateRegEndedAt, closedAt, noGrace}.

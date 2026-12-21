@@ -36,7 +36,7 @@ function buildTournamentPayload(tournament) {
       const _unseated=_activePlayers.filter(p=>!p.tableNum).map(p=>({id:p.id,name:p.name,country:p.country||null,chipCount:p.chipCount||0}));
       const _evCfg=EVENT_CONFIGS[tournament.eventType]||null;
       const _curLevel=cur&&!cur.isBreak?cur.level:null;
-      const _reentryUntil=_evCfg?(_evCfg.reentryUntilLevel||0):0;
+      const _reentryUntil=_evCfg?reentryUntilOf(tournament):0;
       const _maxR=_evCfg?_evCfg.maxReentries:0;
       const _reentryOpen=_reentryUntil>0&&(_curLevel===null||_curLevel<=_reentryUntil);
       const _reentryDesc=!_evCfg||_maxR===0?'No re-entries':
@@ -589,6 +589,7 @@ function App() {
       tableNumbers:(config.tableNumbers&&config.tableNumbers.length)?[...config.tableNumbers].sort((a,b)=>a-b):getTableNumbers({startTable:config.startTable||1,maxTables:config.maxTables}),
       players:_seatedPlayers,structure,currentLevelIdx:0,timeRemainingSeconds:structure[0].mins*60,levelEndsAt:null,
       reg:{...defaultReg(config.eventType,'notOpen'),...(config.lateRegLevel!==undefined?{lateRegLevel:config.lateRegLevel}:{})},
+      ...(config.reentryUntilLevel!=null?{reentryUntilLevel:config.reentryUntilLevel}:{}),
       status:'paused',prizePool:Math.max(calcInitPrize,guarantee),payoutTable:null,seatingMode:'auto',regLog:[],seatLocks:{},
       baggedPlayers:_baggedPlayers,
       ...(isDay2&&config.splitNames&&config.splitNames.length?{activityLog:config.splitNames.map(x=>({ts:Date.now(),type:'register',detail:'Day 2: "'+x.name+'" kept as separate players ('+x.srcs.join(', ')+'), no extra bag'}))}:{}),
@@ -930,24 +931,11 @@ Starting setup — you can adjust settings before launching.`);
       return{...t,structure};
     });
   }
-  function updateBlindLevel(idx, field, val) {
-    setTournament(t=>{
-      const structure=t.structure.map((lv,i)=>
-        i===idx ? {...lv, [field]:Number(val)||0} : lv
-      );
-      return{...t,structure};
-    });
-  }
-  /* Append-only: adds ONE entry after the last existing one. Only touches t.structure - never currentLevelIdx,
-     timeRemainingSeconds or status - so the running clock cannot move. Refused once the tournament is complete. */
-  function appendStructureEntry(entry){
-    setTournament(t=>{
-      if(!t||!t.structure||t.status==='complete') return t;
-      const e=entry.isBreak
-        ?{isBreak:true,mins:Math.max(1,Number(entry.mins)||10),note:entry.note||''}
-        :{level:t.structure.filter(r=>!r.isBreak).reduce((m,r)=>Math.max(m,r.level||0),0)+1,sb:Number(entry.sb)||0,bb:Number(entry.bb)||0,ante:Number(entry.ante)||0,mins:Math.max(1,Number(entry.mins)||1)};
-      return{...t,structure:[...t.structure,e]};
-    });
+  /* Structure edits go through the shared operations in 02_utils.js (same code as Setup). They refuse locked rows, renumber levels,
+     keep late reg / the re-entry limit on the same blind level, shift the clock when the CURRENT level's minutes change, and log.
+     kind: 'insert' (afterIdx,row) | 'delete' (idx) | 'edit' (idx,changes). */
+  function structureOpLive(kind, ...args) {
+    setTournament(t=>{ const r=structureOp(kind,t,args); return r.ok?r.t:t; });
   }
   function setChipsInPlay(val) {
     setTournament(t=>({...t,chipsInPlay:Number(val)||0}));
@@ -1189,7 +1177,7 @@ Starting setup — you can adjust settings before launching.`);
             {subview==='players'&&<PlayersView tournament={tournament} activePlayers={activePlayers} bustedPlayers={bustedPlayers} onAdd={addPlayer} onAddMany={addPlayers} onBust={bustPlayer} onBustMany={bustManyPlayers} onUndoBust={undoBust} onSwapBust={swapBust} onRemovePhantomBust={removePhantomBust} onRename={updatePlayerName} onRemove={removePlayer} modal={modal} setModal={setModal}/>}
             {subview==='tables'&&<TablesView takenElsewhere={tablesElsewhere(live,focusedId)} tournament={tournament} activePlayers={activePlayers} onBalance={balanceTables} onOpen={openTable} onCloseConfirm={closeTableConfirm} onMove={movePlayerSeat} onRemove={removePlayer} onLock={setSeatLock} onRedraw={redrawSeats} onRedrawFinal={redrawFinalTable} onUpdateChipCount={updateChipCount} onExportSeating={exportSeating}/>}
             {subview==='log'&&<LogView activityLog={tournament.activityLog||[]}/>}
-            {subview==='blinds'&&<BlindEditView tournament={tournament} onUpdate={updateBlindLevel} onSetChips={setChipsInPlay} onAppend={appendStructureEntry}/>}
+            {subview==='blinds'&&<BlindEditView tournament={tournament} onSetChips={setChipsInPlay} onOp={structureOpLive}/>}
             {subview==='payouts'&&isSatellite(tournament)&&<SatellitePayoutsView tournament={tournament} onUpdate={updatePayoutSettings} onPublish={publishPayouts} onUnpublish={unpublishPayouts}/>}
             {subview==='payouts'&&!isSatellite(tournament)&&<PayoutsView tournament={tournament} activePlayers={activePlayers} onUpdate={updatePayoutSettings} onPublish={publishPayouts} onUnpublish={unpublishPayouts}/>}
             {subview==='poty'&&<POTYView tournament={tournament}/>}

@@ -79,7 +79,7 @@ function RegisterView({tournament, onRegister, onSetMode, onAssignSeat, serverIn
   const curLevel = cur&&!cur.isBreak ? cur.level : null;
 
   // Re-entry open/closed
-  const reentryUntil = evCfg ? evCfg.reentryUntilLevel : 0;
+  const reentryUntil = evCfg ? reentryUntilOf(tournament) : 0;
   const maxR = evCfg ? evCfg.maxReentries : 0;
   const reentryOpen = reentryUntil > 0 && (curLevel === null || curLevel <= reentryUntil);
   const reentryDesc = !evCfg ? '' :
@@ -369,9 +369,10 @@ function RegisterView({tournament, onRegister, onSetMode, onAssignSeat, serverIn
     </div>
   );
 }
-/* ==== APPEND LEVEL PANEL (append-only; never touches currentLevelIdx) ==== */
-function AddLevelPanel({structure,disabled,onAppend}) {
-  const levels=structure.filter(r=>!r.isBreak);
+/* ==== INSERT / APPEND LEVEL PANEL (one form for "Add to end of structure" and the inline "+" between rows; the op itself is insertStructureRow) ==== */
+function AddLevelPanel({structure,afterIdx,disabled,onInsert,title,verb,onCancel}) {
+  const upto=structure.slice(0,afterIdx+1).filter(r=>!r.isBreak);
+  const levels=upto.length?upto:structure.filter(r=>!r.isBreak).slice(0,1);
   const last=levels[levels.length-1];
   const prev=levels[levels.length-2];
   function suggest(){
@@ -382,7 +383,7 @@ function AddLevelPanel({structure,disabled,onAppend}) {
   }
   const [kind,setKind]=useState('level');
   const [f,setF]=useState(suggest);
-  useEffect(()=>{setKind('level');setF(suggest());},[structure.length]);
+  useEffect(()=>{setKind('level');setF(suggest());},[structure.length,afterIdx]);
   const set=(k,v)=>setF(x=>({...x,[k]:v}));
   function pick(k){
     setKind(k);
@@ -393,15 +394,15 @@ function AddLevelPanel({structure,disabled,onAppend}) {
   const valid=kind==='level'?(n(f.sb)>0&&n(f.bb)>0&&n(f.ante)>=0&&n(f.mins)>0):n(f.mins)>0;
   function add(){
     if(!valid||disabled) return;
-    onAppend(kind==='level'?{sb:n(f.sb),bb:n(f.bb),ante:n(f.ante)||0,mins:n(f.mins)}:{isBreak:true,mins:n(f.mins),note:f.note});
+    onInsert(afterIdx,kind==='level'?{sb:n(f.sb),bb:n(f.bb),ante:n(f.ante)||0,mins:n(f.mins)}:{isBreak:true,mins:n(f.mins),note:f.note});
   }
   const inp={width:84,padding:'4px 6px',background:'#060e09',border:'1px solid #1a2e22',borderRadius:4,color:'#b2d4ba',fontSize:12,outline:'none',textAlign:'right'};
   const lbl={fontSize:10,letterSpacing:1.5,textTransform:'uppercase',color:'#3a5a42',fontWeight:600,marginBottom:3};
   const kb=(k,t)=><button className="btn-sec" style={{fontSize:12,padding:'4px 10px',...(kind===k?{borderColor:'#3dba6f',color:'#3dba6f'}:{})}} onClick={()=>pick(k)}>{t}</button>;
   return(
-    <div style={{borderTop:'1px solid #1a2e22',padding:'12px 24px',display:'flex',alignItems:'flex-end',gap:12,flexWrap:'wrap'}}>
+    <div style={{borderTop:onCancel?'none':'1px solid #1a2e22',background:onCancel?'#08120b':'transparent',padding:'12px 24px',display:'flex',alignItems:'flex-end',gap:12,flexWrap:'wrap'}}>
       <div>
-        <div style={lbl}>Add to end of structure</div>
+        <div style={lbl}>{title||'Add to end of structure'}</div>
         <div style={{display:'flex',gap:6}}>{kb('level','Level')}{kb('break','Break')}{kb('colourup','Colour up')}</div>
       </div>
       {kind==='level'&&<>
@@ -409,27 +410,54 @@ function AddLevelPanel({structure,disabled,onAppend}) {
         <div><div style={lbl}>BB</div><input style={inp} type="number" value={f.bb} onChange={e=>set('bb',e.target.value)}/></div>
         <div><div style={lbl}>Ante</div><input style={inp} type="number" value={f.ante} onChange={e=>set('ante',e.target.value)}/></div>
       </>}
+      {kind!=='level'&&<div><div style={lbl}>Note</div><input style={{...inp,width:140,textAlign:'left'}} type="text" value={f.note} placeholder="e.g. Dinner" onChange={e=>set('note',e.target.value)}/></div>}
       <div><div style={lbl}>Mins</div><input style={inp} type="number" value={f.mins} onChange={e=>set('mins',e.target.value)}/></div>
-      <button className="btn-primary" disabled={!valid||disabled} style={{opacity:(!valid||disabled)?0.4:1}} onClick={add}>+ Add {kind==='level'?'level':kind==='break'?'break':'colour up'}</button>
+      <button className="btn-primary" disabled={!valid||disabled} style={{opacity:(!valid||disabled)?0.4:1}} onClick={add}>{verb||'+ Add'} {kind==='level'?'level':kind==='break'?'break':'colour up'}</button>
+      {onCancel&&<button className="btn-sec" onClick={onCancel}>Cancel</button>}
       {disabled&&<span style={{fontSize:11,color:'#527a5c'}}>Tournament complete - cannot add levels</span>}
     </div>
   );
 }
 /* ==== BLIND EDIT VIEW ==== */
-function BlindEditView({tournament, onUpdate, onSetChips, onAppend}) {
+/* Rows before the current one are locked. From the current row on: edit values, edit a break's note, insert a level/break after
+   any row ("+" divider), delete any row after the current one. All changes are the shared structure ops (02_utils.js). */
+function BlindEditView({tournament, onSetChips, onOp}) {
   const structure = tournament.structure || [];
   const curIdx = tournament.currentLevelIdx || 0;
+  const complete = tournament.status==='complete';
+  const [openIns,setOpenIns] = useState(null);
+  const [msg,setMsg] = useState(null);
 
-  function inputStyle(highlight) {
-    return {width:72,padding:'4px 6px',background:highlight?'#0f0c04':'#060e09',border:'1px solid '+(highlight?'#2a1c06':'#0e1a12'),borderRadius:4,color:highlight?'#e8d8a0':'#b2d4ba',fontSize:12,outline:'none',textAlign:'right'};
+  function inputStyle(highlight,locked) {
+    return {width:72,padding:'4px 6px',background:highlight?'#0f0c04':'#060e09',border:'1px solid '+(highlight?'#2a1c06':'#0e1a12'),borderRadius:4,color:locked?'#3a5a42':highlight?'#e8d8a0':'#b2d4ba',fontSize:12,outline:'none',textAlign:'right',opacity:locked?0.6:1};
   }
+  // Validate against the current state first (to show the reason / the late-reg note), then apply as a functional update.
+  function run(kind, ...args) {
+    const r=structureOp(kind,tournament,args);
+    if(!r.ok){ setMsg({err:r.error}); return false; }
+    onOp(kind,...args);
+    setMsg(r.notes&&r.notes.length?{note:r.notes.join(' · ')}:null);
+    return true;
+  }
+  function edit(i,field,val){
+    const before=structure[i];
+    if(run('edit',i,{[field]:val})&&i===curIdx&&field==='mins'&&before&&Number(val)!==before.mins) setMsg({note:'Level minutes changed - the clock was adjusted by the difference.'});
+  }
+  function del(i){
+    const lv=structure[i], pv=i>0?structure[i-1]:null;
+    if(!confirm('Delete '+(lv.isBreak?structureRowLabel(lv)+' after '+structureAfterLabel(pv):structureRowLabel(lv))+'?')) return;
+    run('delete',i);
+  }
+  function insert(afterIdx,row){ if(run('insert',afterIdx,row)) setOpenIns(null); }
+  const last=structure.length-1;
+  const COLS=6;
 
   return(
     <div style={{flex:1,display:'flex',flexDirection:'column',overflow:'hidden'}}>
       <div className="view-head">
         <div>
           <div className="view-title">Blind Structure</div>
-          <div className="view-sub">Edit any level — changes take effect immediately</div>
+          <div className="view-sub">Edit the current level and everything after it - changes take effect immediately. Past levels are locked.</div>
         </div>
         {tournament.stack===0&&(
           <div style={{display:'flex',alignItems:'center',gap:8,background:'#0f0c04',border:'1px solid #2a1c06',borderRadius:8,padding:'8px 14px'}}>
@@ -443,6 +471,7 @@ function BlindEditView({tournament, onUpdate, onSetChips, onAppend}) {
           </div>
         )}
       </div>
+      {msg&&<div style={{padding:'6px 24px',fontSize:12,color:msg.err?'#e05a5a':'#c8973a'}} onClick={()=>setMsg(null)}>{msg.err||msg.note}</div>}
       <div style={{flex:1,overflow:'auto',padding:'0 24px 24px'}}>
         <table style={{width:'100%',borderCollapse:'collapse',fontSize:13}}>
           <thead>
@@ -452,59 +481,80 @@ function BlindEditView({tournament, onUpdate, onSetChips, onAppend}) {
               <th style={{padding:'8px 10px',textAlign:'right',fontSize:10,letterSpacing:2,textTransform:'uppercase',color:'#3a5a42',fontWeight:600}}>BB</th>
               <th style={{padding:'8px 10px',textAlign:'right',fontSize:10,letterSpacing:2,textTransform:'uppercase',color:'#3a5a42',fontWeight:600}}>Ante</th>
               <th style={{padding:'8px 10px',textAlign:'right',fontSize:10,letterSpacing:2,textTransform:'uppercase',color:'#3a5a42',fontWeight:600}}>Mins</th>
+              <th style={{width:34}}></th>
             </tr>
           </thead>
           <tbody>
             {structure.map((lv,i)=>{
               const isCur=i===curIdx;
               const isPast=i<curIdx;
+              const locked=isPast||complete;
               const textColor=isCur?'#e8d8a0':isPast?'#3a5a42':'#b2d4ba';
+              const rid=lv._id!=null?lv._id:'i'+i;
               return(
-                <tr key={i} style={{background:isCur?'#0f0c04':'transparent',borderBottom:'1px solid #0e1a12',borderLeft:isCur?'3px solid #c8973a':'3px solid transparent'}}>
+                <React.Fragment key={rid}>
+                <tr style={{background:isCur?'#0f0c04':'transparent',borderBottom:'1px solid #0e1a12',borderLeft:isCur?'3px solid #c8973a':'3px solid transparent'}}>
                   <td style={{padding:'6px 10px',color:isCur?'#c8973a':textColor,fontWeight:isCur?700:400}}>
-                    {lv.isBreak?`Break${lv.note?' — '+lv.note:''}`:`Level ${lv.level}`}
+                    {lv.isBreak?'Break':`Level ${lv.level}`}
                     {isCur&&<span style={{fontSize:10,marginLeft:6,color:'#c8973a',fontWeight:700}}>← NOW</span>}
                   </td>
                   {lv.isBreak?(
                     <>
-                      <td colSpan={3} style={{padding:'6px 10px',color:'#2a4a35',textAlign:'center',fontSize:11,fontStyle:'italic'}}>break</td>
+                      <td colSpan={3} style={{padding:'6px 10px',textAlign:'center'}}>
+                        <input style={{...inputStyle(isCur,locked),width:200,textAlign:'left'}} type="text" placeholder="Note (e.g. Dinner)" defaultValue={lv.note||''} disabled={locked}
+                          onBlur={e=>{if(e.target.value!==(lv.note||''))edit(i,'note',e.target.value);}}
+                          onKeyDown={e=>e.key==='Enter'&&e.target.blur()}/>
+                      </td>
                       <td style={{padding:'6px 10px',textAlign:'right'}}>
-                        <input style={inputStyle(isCur)} type="number" defaultValue={lv.mins}
-                          onBlur={e=>onUpdate(i,'mins',e.target.value)}
+                        <input style={inputStyle(isCur,locked)} type="number" defaultValue={lv.mins} disabled={locked}
+                          onBlur={e=>{if(Number(e.target.value)!==lv.mins)edit(i,'mins',e.target.value);}}
                           onKeyDown={e=>e.key==='Enter'&&e.target.blur()}/>
                       </td>
                     </>
                   ):(
                     <>
                       <td style={{padding:'6px 10px',textAlign:'right'}}>
-                        <input style={inputStyle(isCur)} type="number" defaultValue={lv.sb}
-                          onBlur={e=>onUpdate(i,'sb',e.target.value)}
+                        <input style={inputStyle(isCur,locked)} type="number" defaultValue={lv.sb} disabled={locked}
+                          onBlur={e=>{if(Number(e.target.value)!==lv.sb)edit(i,'sb',e.target.value);}}
                           onKeyDown={e=>e.key==='Enter'&&e.target.blur()}/>
                       </td>
                       <td style={{padding:'6px 10px',textAlign:'right'}}>
-                        <input style={inputStyle(isCur)} type="number" defaultValue={lv.bb}
-                          onBlur={e=>onUpdate(i,'bb',e.target.value)}
+                        <input style={inputStyle(isCur,locked)} type="number" defaultValue={lv.bb} disabled={locked}
+                          onBlur={e=>{if(Number(e.target.value)!==lv.bb)edit(i,'bb',e.target.value);}}
                           onKeyDown={e=>e.key==='Enter'&&e.target.blur()}/>
                       </td>
                       <td style={{padding:'6px 10px',textAlign:'right'}}>
-                        <input style={inputStyle(isCur)} type="number" defaultValue={lv.ante||0}
-                          onBlur={e=>onUpdate(i,'ante',e.target.value)}
+                        <input style={inputStyle(isCur,locked)} type="number" defaultValue={lv.ante||0} disabled={locked}
+                          onBlur={e=>{if(Number(e.target.value)!==(lv.ante||0))edit(i,'ante',e.target.value);}}
                           onKeyDown={e=>e.key==='Enter'&&e.target.blur()}/>
                       </td>
                       <td style={{padding:'6px 10px',textAlign:'right'}}>
-                        <input style={inputStyle(isCur)} type="number" defaultValue={lv.mins}
-                          onBlur={e=>onUpdate(i,'mins',e.target.value)}
+                        <input style={inputStyle(isCur,locked)} type="number" defaultValue={lv.mins} disabled={locked}
+                          onBlur={e=>{if(Number(e.target.value)!==lv.mins)edit(i,'mins',e.target.value);}}
                           onKeyDown={e=>e.key==='Enter'&&e.target.blur()}/>
                       </td>
                     </>
                   )}
+                  <td style={{padding:'4px 6px',textAlign:'center'}}>
+                    {i>curIdx&&!complete&&<button className="del-row-btn" title="Delete this row" onClick={()=>del(i)}>✕</button>}
+                  </td>
                 </tr>
+                {i>=curIdx&&i<last&&!complete&&(
+                  <tr>
+                    <td colSpan={COLS} style={{padding:0,borderBottom:'1px solid #0e1a12'}}>
+                      {openIns===i
+                        ?<AddLevelPanel structure={structure} afterIdx={i} disabled={complete} title={'Insert after '+structureAfterLabel(lv)} verb="Insert" onInsert={insert} onCancel={()=>setOpenIns(null)}/>
+                        :<button title="Insert a level or break after this row" onClick={()=>setOpenIns(i)} style={{display:'block',width:'100%',height:15,lineHeight:'11px',fontSize:11,background:'transparent',border:'none',color:'#2a6a3a',cursor:'pointer',opacity:0.55}}>+</button>}
+                    </td>
+                  </tr>
+                )}
+                </React.Fragment>
               );
             })}
           </tbody>
         </table>
       </div>
-      {onAppend&&<AddLevelPanel structure={structure} disabled={tournament.status==='complete'} onAppend={onAppend}/>}
+      {onOp&&<AddLevelPanel structure={structure} afterIdx={last} disabled={complete} title="Add to end of structure" onInsert={insert}/>}
     </div>
   );
 }
