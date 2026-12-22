@@ -827,6 +827,8 @@ const DISPLAY_PAGE_CSS = `html,body{cursor:none;margin:0;padding:0;background:#0
 .dsp-clock{font-size:15vw;font-weight:700;line-height:1;letter-spacing:-.03em;margin-bottom:2vh}
 .dsp-blinds{font-size:2.6vw;color:#b2d4ba;margin-bottom:2vh}
 .dsp-blinds b{color:#e4f0e8;font-size:3.4vw}
+.dsp-next{font-size:1.7vw;color:#e4f0e8;margin-bottom:2vh;white-space:nowrap}
+.dsp-next span{color:rgba(255,255,255,0.4);font-size:1.2vw;letter-spacing:.15em}
 .dsp-stats{display:flex;gap:3vw;font-size:2vw;color:#9ab8a2}
 .dsp-stats b{color:#e4f0e8}
 .dsp-late{font-size:1.6vw;color:#c8973a;margin-top:2vh;min-height:1.8vw;text-align:center}
@@ -912,7 +914,7 @@ function displayClient() {
     var blinds = m.levelKind === 'break' ? esc(m.note || 'Break') : m.blinds.map(function(b) { return esc(b[0]) + ' <b>' + esc(b[1]) + '</b>'; }).join('  ');
     var keep = { players: 1, avg: 1 };
     var stats = m.stats.filter(function(s) { return keep[s.id]; }).map(function(s) { return '<span>' + esc(s.lbl) + ' <b>' + esc(s.val) + '</b></span>'; }).join('');
-    return '<div class="dsp-half"><div class="dsp-band" style="background:' + esc(m.color) + '">' + esc(m.short) + '</div><div class="dsp-level" style="color:' + (m.levelKind === 'break' ? '#c8973a' : esc(m.color)) + '">' + esc(m.levelText) + '</div><div class="dsp-clock" id="clk' + i + '">--:--</div><div class="dsp-blinds">' + blinds + '</div><div class="dsp-stats">' + stats + '</div><div class="dsp-late" id="late' + i + '"></div></div>';
+    return '<div class="dsp-half"><div class="dsp-band" style="background:' + esc(m.color) + '">' + esc(m.short) + '</div><div class="dsp-level" style="color:' + (m.levelKind === 'break' ? '#c8973a' : esc(m.color)) + '">' + esc(m.levelText) + '</div><div class="dsp-clock" id="clk' + i + '">--:--</div><div class="dsp-blinds">' + blinds + '</div>' + (m.nextText ? '<div class="dsp-next"><span>NEXT</span> ' + esc(m.nextText) + '</div>' : '') + '<div class="dsp-stats">' + stats + '</div><div class="dsp-late" id="late' + i + '"></div></div>';
   }
 
   function build() {
