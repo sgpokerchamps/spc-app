@@ -20,7 +20,7 @@ const EVENT_CONFIGS = {
   miniRoller:    { name:'Mini Roller',    short:'Mini Roller',    group:'Mini Roller',    subtitle:'',         isMainEvent:false, bgDeep:'#0a3018', buyin:1000, prizeComponent:883, adminFeePercent:4, itmPercent:15, guarantee:30000,  stack:30000, color:'#3dba6f', suit:'♥', levelMins:40, lateRegLevel:8 },
   mysteryBounty: { name:'Mystery Bounty', short:'Mystery Bounty', group:'Mystery Bounty', subtitle:'',         isMainEvent:false, bgDeep:'#2a1c4a', buyin:400,  prizeComponent:350, adminFeePercent:4, itmPercent:15, guarantee:0,      stack:15000, color:'#9b7bce', suit:'◆', levelMins:20, bountyAmount:90, lateRegLevel:8 },
   satellite:     { name:'Satellite',      short:'Satellite',      group:'Satellite',      subtitle:'',         isMainEvent:false, bgDeep:'#0a2240', buyin:60,   prizeComponent:60,  adminFeePercent:0, itmPercent:0,  guarantee:0,      seatValue:600, guaranteedSeats:10, stack:2000,  color:'#4fa8d4', suit:'♣', levelMins:10, lateRegLevel:6 },
-  miniMain:      { name:'Mini Main Event', short:'Mini Main', group:'Mini Main Event', subtitle:'', isMainEvent:false, bgDeep:'#2a0a18', buyin:400, prizeComponent:350, adminFeePercent:4, itmPercent:15, guarantee:0, stack:15000, color:'#e0609a', suit:'★', levelMins:20, reentryUntilLevel:8, maxReentries:Infinity, lateRegLevel:8 },
+  miniMain:      { name:'Mini Main Event', short:'Mini Main', group:'Mini Main Event', subtitle:'', isMainEvent:false, bgDeep:'#2a0a18', buyin:400, prizeComponent:350, adminFeePercent:4, itmPercent:15, guarantee:0, stack:25000, color:'#e0609a', suit:'★', levelMins:20, reentryUntilLevel:8, maxReentries:Infinity, lateRegLevel:8 },
 };
 
 const EVENT_THEMES = {
