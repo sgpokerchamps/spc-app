@@ -38,8 +38,11 @@ function SetupScreen({eventType,onBack,onStart,takenTables}) {
   const [parentIds,setParentIds]=useState([]);
   const [aliases,setAliases]=useState({});
   const [splits,setSplits]=useState({});
+  const [heldFlights,setHeldFlights]=useState([]);
   const d2Flights=isD2?getIndex().filter(x=>x.eventType&&x.eventType.startsWith('me_')&&x.eventType!=='me_d2').map(x=>({id:x.id,name:x.name,t:loadT(x.id)})).filter(f=>f.t):[];
   const derived=isD2&&parentIds.length?deriveInheritance(d2Flights.filter(f=>parentIds.includes(f.id)).map(f=>f.t),aliases,splits):null;
+  const heldTicked=heldFlights.filter(id=>parentIds.includes(id));
+  const holdPreview=derived&&heldTicked.length?seatDay2(derived.players,selectedTables,seats,()=>'',{heldFlights:heldTicked}):null;
 
   /* Structure edits use the shared operations in 02_utils.js (same code as the live Blinds tab): insert a level/break after any row,
      delete a row, edit a value or a break's note. Levels renumber in order; the late-reg level and the re-entry limit follow their level. */
@@ -177,6 +180,7 @@ function SetupScreen({eventType,onBack,onStart,takenTables}) {
                     onClick={()=>setParentIds(p=>p.includes(f.id)?p.filter(x=>x!==f.id):[...p,f.id])}>
                     <div style={{fontSize:12,color:on?'#3dba6f':'#b2d4ba',fontWeight:500}}>{on?'\u2611 ':'\u2610 '}{f.name}</div>
                     <div style={{fontSize:10,color:'#3a5a42',marginTop:1}}>{f.t.players.length+(f.t.inheritedEntries||0)} entries · {f.t.players.filter(p=>p.status==='active').length+(f.t.baggedPlayers||[]).length} survivors{f.t.inheritedEntries>0||(f.t.baggedPlayers||[]).length>0?' · CHAINED (older save)':''}</div>
+                    {on&&<label style={{display:'inline-flex',alignItems:'center',gap:6,marginTop:4,fontSize:11,color:'#c8973a',cursor:'pointer'}} onClick={e=>e.stopPropagation()}><input type="checkbox" checked={heldFlights.includes(f.id)} onChange={()=>setHeldFlights(h=>h.includes(f.id)?h.filter(x=>x!==f.id):[...h,f.id])}/>Hold — join later</label>}
                   </div>);
                 })}
               </div>
@@ -184,6 +188,7 @@ function SetupScreen({eventType,onBack,onStart,takenTables}) {
                 <div style={{color:'#3dba6f',fontWeight:700,marginBottom:4}}>Preview</div>
                 <div>{derived.entries} entries · {derived.busted} busted · {derived.players.length} bags from {derived.parents.length} flight{derived.parents.length>1?'s':''}</div>
                 <div>{derived.unique} players on Day 2 · {derived.extraBags} extra bag{derived.extraBags===1?'':'s'} ({fmt.currency(derived.extraBags*1500)})</div>
+                {holdPreview&&<div style={{color:'#c8973a'}}>{holdPreview.heldCount} player{holdPreview.heldCount===1?'':'s'} held{holdPreview.heldLabel?' from '+holdPreview.heldLabel:''}{holdPreview.mixedCount>0?' · '+holdPreview.mixedCount+' also bagged in '+holdPreview.mixedLabel+', seated':''}</div>}
                 <div>Prize pool {fmt.currency(derived.prizePool)}{derived.guarantee>0&&derived.rawPool<derived.guarantee?' (guarantee applies)':''} · chips {derived.chips.toLocaleString()}</div>
                 {derived.duplicates.length>0&&<div style={{marginTop:6,color:'#c8973a'}}>Same name bagged in more than one flight. Choose for each:</div>}
                 {derived.duplicates.map(d=>(<div key={d.key} style={{marginTop:4,paddingLeft:8,borderLeft:'2px solid #3a2a10'}}>
@@ -199,7 +204,7 @@ function SetupScreen({eventType,onBack,onStart,takenTables}) {
               {parentIds.length===0&&<div style={{marginTop:6,fontSize:11,color:'#c8973a'}}>Tick at least one flight to carry survivors forward.</div>}
             </div>
           )}
-          <button className="start-btn" onClick={()=>{if(!selectedTables.length){alert('Pick at least one table.');return;}if(structure.some(r=>!(Number(r.mins)>=1))){alert('Every level and break needs at least 1 minute.');return;}if(isD2&&!derived&&!confirm('No flights are ticked, so Day 2 will start with no players. Continue?'))return;onStart({name,spcSeries,buyin,prizeComponent:prizeComp,adminFeePercent:adminFee,guarantee,itmPercent:itmPct,stack,maxTables:selectedTables.length,startTable:selectedTables[0],tableNumbers:selectedTables,seatsPerTable:seats,eventType,structure,inheritedEntries:derived?derived.entries:0,inheritedBusted:derived?derived.busted:0,inheritedPrizePool:derived?derived.prizePool:0,inheritedPlayers:derived?derived.players:[],inheritedStack:0,parents:derived?parentIds:[],parentAliases:aliases,parentSplits:splits,splitNames:derived?derived.splitNames:[],lateRegLevel:lateReg===''?null:+lateReg,...(reentryOv!=null?{reentryUntilLevel:reentryOv}:{}),bountyAmount:isMB?bountyAmt:0,...(isSat?{seatValue,guaranteedSeats}:{})});}}>Start tournament →</button>
+          <button className="start-btn" onClick={()=>{if(!selectedTables.length){alert('Pick at least one table.');return;}if(structure.some(r=>!(Number(r.mins)>=1))){alert('Every level and break needs at least 1 minute.');return;}if(isD2&&!derived&&!confirm('No flights are ticked, so Day 2 will start with no players. Continue?'))return;onStart({name,spcSeries,buyin,prizeComponent:prizeComp,adminFeePercent:adminFee,guarantee,itmPercent:itmPct,stack,maxTables:selectedTables.length,startTable:selectedTables[0],tableNumbers:selectedTables,seatsPerTable:seats,eventType,structure,inheritedEntries:derived?derived.entries:0,inheritedBusted:derived?derived.busted:0,inheritedPrizePool:derived?derived.prizePool:0,inheritedPlayers:derived?derived.players:[],inheritedStack:0,parents:derived?parentIds:[],parentAliases:aliases,parentSplits:splits,splitNames:derived?derived.splitNames:[],heldFlights:derived?heldTicked:[],lateRegLevel:lateReg===''?null:+lateReg,...(reentryOv!=null?{reentryUntilLevel:reentryOv}:{}),bountyAmount:isMB?bountyAmt:0,...(isSat?{seatValue,guaranteedSeats}:{})});}}>Start tournament →</button>
         </div>
         <div className="setup-right">
           <div className="section-title">Blind structure <span style={{fontWeight:400,color:'#2a4a35',fontSize:9}}>— editable</span></div>

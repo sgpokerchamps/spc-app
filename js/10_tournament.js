@@ -33,7 +33,7 @@ function buildTournamentPayload(tournament) {
   const cur=tournament.structure[tournament.currentLevelIdx];
       const cumE=tournament.players.length+(tournament.inheritedEntries||0);
       const _activePlayers=tournament.players.filter(p=>p.status==='active');
-      const _unseated=_activePlayers.filter(p=>!openSeatOf(tournament,p)).map(p=>({id:p.id,name:p.name,country:p.country||null,chipCount:p.chipCount||0,was:(p.held&&p.held.from)||null,since:(p.held&&p.held.at)||p.registeredAt||null}));
+      const _unseated=awaitingPlayers(tournament).map(p=>({id:p.id,name:p.name,country:p.country||null,chipCount:p.chipCount||0,was:(p.held&&p.held.from)||null,since:(p.held&&p.held.at)||p.registeredAt||null}));
       const _evCfg=EVENT_CONFIGS[tournament.eventType]||null;
       const _curLevel=cur&&!cur.isBreak?cur.level:null;
       const _reentryUntil=_evCfg?reentryUntilOf(tournament):0;
@@ -318,6 +318,8 @@ function App() {
           }
         } else if(action.type==='unseat-player'){
           if(action.playerId) unseatPlayer(action.playerId, {tableNum:action.tableNum, seatNum:action.seatNum}, action.actionId);
+        } else if(action.type==='seat-all'){
+          seatAllAwaiting(action.actionId);
         } else if(action.type==='swap-seats'){
           if(action.aId&&action.bId&&action.aSeat&&action.bSeat) swapPlayerSeats(action.aId, action.bId, {a:action.aSeat, b:action.bSeat}, action.actionId);
         } else if(action.type==='open-table'){
@@ -565,9 +567,11 @@ function App() {
     let _actualChips=0;
     let _seatedPlayers=[];
     let _baggedPlayers=[];
+    let _heldLine=null;
     if(isDay2){
       // Day 2: dedupe by normalised name (best stack), count extra bags, seat at the chosen tables
-      const _sd=seatDay2(_inheritedPlayers,config.tableNumbers&&config.tableNumbers.length?config.tableNumbers:Array.from({length:_maxT},(_,k)=>k+1),_spt,uid);
+      const _sd=seatDay2(_inheritedPlayers,config.tableNumbers&&config.tableNumbers.length?config.tableNumbers:Array.from({length:_maxT},(_,k)=>k+1),_spt,uid,{heldFlights:config.heldFlights||[]});
+      if(_sd.heldCount) _heldLine=`Held ${_sd.heldCount} player${_sd.heldCount===1?'':'s'} from ${_sd.heldLabel} (join later)`;
       _deduped=_sd.deduped;_extraBagWinners=_sd.extraBagWinners;_totalExtraBags=_sd.totalExtraBags;_actualChips=_sd.chips;_seatedPlayers=_sd.seated;
     }else{
       // Day 1 flights: store ALL inherited entries (no dedup) to preserve flight counts for Day 2 extra bags
@@ -600,7 +604,8 @@ function App() {
       ...(config.reentryUntilLevel!=null?{reentryUntilLevel:config.reentryUntilLevel}:{}),
       status:'paused',prizePool:Math.max(calcInitPrize,guarantee),payoutTable:null,seatingMode:'auto',regLog:[],seatLocks:{},
       baggedPlayers:_baggedPlayers,
-      ...(isDay2&&config.splitNames&&config.splitNames.length?{activityLog:config.splitNames.map(x=>({ts:Date.now(),type:'register',detail:'Day 2: "'+x.name+'" kept as separate players ('+x.srcs.join(', ')+'), no extra bag'}))}:{}),
+      ...(isDay2&&((config.splitNames&&config.splitNames.length)||_heldLine)?{activityLog:[...(config.splitNames||[]).map(x=>({ts:Date.now(),type:'register',detail:'Day 2: "'+x.name+'" kept as separate players ('+x.srcs.join(', ')+'), no extra bag'})),...(_heldLine?[{ts:Date.now(),type:'table',detail:_heldLine}]:[])]}:{}),
+      ...(isDay2&&config.heldFlights&&config.heldFlights.length?{heldFlights:config.heldFlights}:{}),
       ...(isDay2&&config.parents&&config.parents.length?{parents:config.parents,parentAliases:config.parentAliases||{},parentSplits:config.parentSplits||{}}:{}),
       extraBagWinners:_extraBagWinners,extraBagCount:_totalExtraBags>0?_totalExtraBags:(config.extraBagCount||0),
       chipsInPlay:_actualChips>0?_actualChips
@@ -620,12 +625,12 @@ function App() {
     const ps=t.parents.map(pid=>liveRef.current[pid]||loadT(pid)).filter(Boolean);
     if(ps.length<t.parents.length&&!confirm('Some source flights are no longer saved on this Mac. Rebuild from the '+ps.length+' that are?')) return;
     const d=deriveInheritance(ps,t.parentAliases,t.parentSplits);
-    const sd=seatDay2(d.players,getTableNumbers(t),t.seatsPerTable||9,uid);
-    if(!confirm('Rebuild Day 2 from '+ps.length+' flight(s)?\n'+sd.deduped.length+' players, '+sd.totalExtraBags+' extra bags, prize pool '+fmt.currency(Math.max(d.prizePool,t.guarantee||0))+'.\nThis replaces the current seating.')) return;
+    const sd=seatDay2(d.players,getTableNumbers(t),t.seatsPerTable||9,uid,{heldFlights:t.heldFlights||[]});
+    if(!confirm('Rebuild Day 2 from '+ps.length+' flight(s)?\n'+sd.deduped.length+' players, '+sd.totalExtraBags+' extra bags, '+(sd.heldCount?sd.heldCount+' held from '+sd.heldLabel+', ':'')+'prize pool '+fmt.currency(Math.max(d.prizePool,t.guarantee||0))+'.\nThis replaces the current seating.')) return;
     updateEvent(id,cur=>({...cur,players:[...cur.players.filter(p=>!p.inherited),...sd.seated],
       inheritedEntries:Math.max(0,d.entries-sd.deduped.length),inheritedBusted:d.busted,inheritedPrizePool:d.prizePool,
       prizePool:Math.max(d.prizePool,cur.guarantee||0),extraBagWinners:sd.extraBagWinners,extraBagCount:sd.totalExtraBags,chipsInPlay:sd.chips,
-      activityLog:[...(cur.activityLog||[]),{ts:Date.now(),type:'table',detail:'Day 2 survivors rebuilt from '+ps.length+' flight(s)'}]}));
+      activityLog:[...(cur.activityLog||[]),{ts:Date.now(),type:'table',detail:'Day 2 survivors rebuilt from '+ps.length+' flight(s)'},...(sd.heldCount?[{ts:Date.now(),type:'table',detail:'Held '+sd.heldCount+' player'+(sd.heldCount===1?'':'s')+' from '+sd.heldLabel+' (join later)'}]:[])]}));
   }
 
   function resetTournament() {
@@ -938,6 +943,21 @@ Starting setup — you can adjust settings before launching.`);
         activityLog:[...(t.activityLog||[]),{ts:Date.now(),type:'move',detail:`${who} unseated from ${from} (awaiting seat)`}]},actionId,true,`${who} unseated \u2192 Awaiting seats`);
     });
   }
+  // Everyone awaiting a seat (held or not) sits down in one update. Whoever does not fit stays awaiting.
+  function seatAllAwaiting(actionId){
+    setTournament(t=>{
+      const plan=planSeatAll(t);
+      const n=plan.seated.length, left=plan.left.length;
+      if(!n&&!left) return withFloorResult(t,actionId,false,'Nobody is awaiting a seat');
+      const perTable={};
+      Object.keys(plan.seats).forEach(id=>{const tn=plan.seats[id].tableNum;perTable[tn]=(perTable[tn]||0)+1;});
+      const where=Object.keys(perTable).map(Number).sort((a,b)=>a-b).map(tn=>`T${tn} \u00d7${perTable[tn]}`).join(', ');
+      const text=left?`Seated ${n}, ${left} still awaiting (no free seats)`:`Seated ${n} \u2014 ${where}`;
+      const froms=plan.seated.map(p=>p.held&&p.held.from).filter((f,i,a)=>f&&!/^T\d+ S\d+$/.test(f)&&a.indexOf(f)===i);
+      const line={ts:Date.now(),type:'move',detail:`Seated ${n} awaiting player${n===1?'':'s'}${froms.length?` (${froms.join(', ')} held \u2192 seated)`:''}${left?`, ${left} still awaiting`:''}`};
+      return withFloorResult({...t,players:t.players.map(p=>plan.seats[p.id]?{...p,...plan.seats[p.id]}:p),activityLog:[...(t.activityLog||[]),line]},actionId,n>0,text);
+    });
+  }
   // Two players trade seats in ONE update (two separate moves would each land on an occupied seat).
   // expect (floor) = both seats as the phone showed them; either one different and nobody moves.
   function swapPlayerSeats(idA,idB,expect,actionId){
@@ -1229,10 +1249,10 @@ Starting setup — you can adjust settings before launching.`);
             onReset={resetTournament}
             onHome={()=>{saveT(tournament);setSavedIndex(getIndex());setView('home');}}/>
           <div className="main">
-            {subview==='register'&&<RegisterView tournament={tournament} onRegister={addPlayer} onSetMode={setSeatingMode} onAssignSeat={assignSeat} serverInfo={serverInfo} onRegAction={(type,val)=>regAction(tournament.id,type,val)}/>}
+            {subview==='register'&&<RegisterView tournament={tournament} onRegister={addPlayer} onSetMode={setSeatingMode} onAssignSeat={assignSeat} onSeatAll={seatAllAwaiting} serverInfo={serverInfo} onRegAction={(type,val)=>regAction(tournament.id,type,val)}/>}
             {subview==='clock'&&<ClockView tournament={tournament} cur={cur} nxt={nxt} activePlayers={activePlayers} bustedPlayers={bustedPlayers} tablesInUse={tablesInUse} secs={secs} clockCls={clockCls} onToggle={toggleClock} onPrev={prevLevel} onNext={nextLevel} onAdjust={adjustTime} totalEntries={tournament.players.length} onUpdateBlinds={updateCurrentBlinds} onRegisterRandom={()=>{const reg=new Set(tournament.players.map(p=>p.name));for(let i=1;i<=700;i++){const n=String(i).padStart(3,'0');if(!reg.has(n)){addPlayer(n);break;}}}} onBustRandom={()=>{const a=tournament.players.filter(p=>p.status==='active');if(a.length)bustPlayer(a[Math.floor(Math.random()*a.length)].id);}}/>}
             {subview==='players'&&<PlayersView tournament={tournament} activePlayers={activePlayers} bustedPlayers={bustedPlayers} onAdd={addPlayer} onAddMany={addPlayers} onBust={bustPlayer} onBustMany={bustManyPlayers} onUndoBust={undoBust} onSwapBust={swapBust} onRemovePhantomBust={removePhantomBust} onRename={updatePlayerName} onRemove={removePlayer} modal={modal} setModal={setModal}/>}
-            {subview==='tables'&&<TablesView takenElsewhere={tablesElsewhere(live,focusedId)} tournament={tournament} activePlayers={activePlayers} onBalance={balanceTables} onOpen={openTable} onCloseConfirm={closeTableConfirm} onMove={movePlayerSeat} onSwap={swapPlayerSeats} onUnseat={unseatPlayer} onAssign={assignSeat} onRemove={removePlayer} onLock={setSeatLock} onRedraw={redrawSeats} onRedrawFinal={redrawFinalTable} onUpdateChipCount={updateChipCount} onExportSeating={exportSeating}/>}
+            {subview==='tables'&&<TablesView takenElsewhere={tablesElsewhere(live,focusedId)} tournament={tournament} activePlayers={activePlayers} onBalance={balanceTables} onOpen={openTable} onCloseConfirm={closeTableConfirm} onMove={movePlayerSeat} onSwap={swapPlayerSeats} onUnseat={unseatPlayer} onAssign={assignSeat} onSeatAll={seatAllAwaiting} onRemove={removePlayer} onLock={setSeatLock} onRedraw={redrawSeats} onRedrawFinal={redrawFinalTable} onUpdateChipCount={updateChipCount} onExportSeating={exportSeating}/>}
             {subview==='log'&&<LogView activityLog={tournament.activityLog||[]}/>}
             {subview==='blinds'&&<BlindEditView tournament={tournament} onSetChips={setChipsInPlay} onOp={structureOpLive}/>}
             {subview==='payouts'&&isSatellite(tournament)&&<SatellitePayoutsView tournament={tournament} onUpdate={updatePayoutSettings} onPublish={publishPayouts} onUnpublish={unpublishPayouts}/>}

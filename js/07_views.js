@@ -18,7 +18,7 @@ function QrCode({text,size}) {
 }
 
 /* ==== REGISTER VIEW ==== */
-function RegisterView({tournament, onRegister, onSetMode, onAssignSeat, serverInfo, onRegAction}) {
+function RegisterView({tournament, onRegister, onSetMode, onAssignSeat, onSeatAll, serverInfo, onRegAction}) {
   const inputRef = useRef(null);
   const [lastScanned, setLastScanned] = useState('');
   const [suggestions, setSuggestions] = useState([]);
@@ -96,7 +96,7 @@ function RegisterView({tournament, onRegister, onSetMode, onAssignSeat, serverIn
     `Unlimited re-entries · closes after Level ${reentryUntil}`;
 
   // Unassigned players (manual mode)
-  const unassigned = tournament.players.filter(p=>p.status==='active'&&!openSeatOf(tournament,p));
+  const unassigned = awaitingPlayers(tournament);
 
   // Stats
   const active = tournament.players.filter(p=>p.status==='active').length;
@@ -313,6 +313,7 @@ function RegisterView({tournament, onRegister, onSetMode, onAssignSeat, serverIn
           <div className="uq-hdr">
             <span className="uq-title">⚠ Awaiting seat assignment — {unassigned.length} player{unassigned.length!==1?'s':''}</span>
           </div>
+          <SeatAllBar tournament={tournament} count={unassigned.length} onSeatAll={onSeatAll}/>
           {unassigned.map(p=>(
             <div key={p.id} style={{padding:'8px 14px',borderBottom:'1px solid #1a2e22'}}>
               <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8}}>
@@ -1293,7 +1294,7 @@ function PlayersView({tournament,activePlayers,bustedPlayers,onAdd,onAddMany,onB
     </div>
   );
 }
-function TablesView({takenElsewhere,tournament,activePlayers,onBalance,onOpen,onCloseConfirm,onMove,onSwap,onUnseat,onAssign,onRemove,onLock,onRedraw,onRedrawFinal,onUpdateChipCount,onExportSeating}) {
+function TablesView({takenElsewhere,tournament,activePlayers,onBalance,onOpen,onCloseConfirm,onMove,onSwap,onUnseat,onAssign,onSeatAll,onRemove,onLock,onRedraw,onRedrawFinal,onUpdateChipCount,onExportSeating}) {
   const [selectedPlayer,setSelectedPlayer] = useState(null);
   const [closeMode,setCloseMode] = useState(null);
   const [breakMode,setBreakMode] = useState(null); // {closingTable, assignments:{id:{tableNum,seatNum}}}
@@ -1312,7 +1313,7 @@ function TablesView({takenElsewhere,tournament,activePlayers,onBalance,onOpen,on
   const tables={};
   activePlayers.forEach(p=>{if(openSeatOf(tournament,p)){if(!tables[p.tableNum])tables[p.tableNum]=[];tables[p.tableNum].push(p);}});
   const allTableNums = getTableNumbers(tournament);
-  const unseated=activePlayers.filter(p=>!openSeatOf(tournament,p));
+  const unseated=awaitingPlayers(tournament);
 
   // --- Close table logic ---
   function startCloseTable(){
@@ -1609,6 +1610,7 @@ function TablesView({takenElsewhere,tournament,activePlayers,onBalance,onOpen,on
         {unseated.length>0&&(
           <div style={{marginTop:16,padding:'12px',background:'#0b1610',border:'1px solid #1a2e22',borderRadius:7}}>
             <div style={{fontSize:10,letterSpacing:2,textTransform:'uppercase',color:'#c8973a',marginBottom:7}}>Unseated ({unseated.length})</div>
+            <SeatAllBar tournament={tournament} count={unseated.length} onSeatAll={onSeatAll}/>
             {unseated.map(p=>(<div key={p.id} style={{display:'flex',alignItems:'center',gap:10,fontSize:12,color:'#b2d4ba',padding:'3px 0'}}>
               <span>{p.name}{pf(p)}</span><span style={{fontSize:11,color:'#8a7a4a'}}>{awaitingNote(p,Date.now())}</span>
               {waitAsk===p.id
@@ -1620,6 +1622,19 @@ function TablesView({takenElsewhere,tournament,activePlayers,onBalance,onOpen,on
       </div>}
     </div>
   );
+}
+/* Desk "Seat all awaiting": shown from 2 awaiting players, confirms inline. */
+function SeatAllBar({tournament,count,onSeatAll}) {
+  const [ask,setAsk]=useState(false);
+  if(count<2) return null;
+  const free=ask?freeSeatCount(tournament):0;
+  return(<div style={{display:'flex',alignItems:'center',gap:10,flexWrap:'wrap',padding:'6px 0 8px',margin:'0 2px',fontSize:12,color:'#c8973a'}}>
+    {!ask?<button className="uq-btn" style={{marginLeft:12}} onClick={()=>setAsk(true)}>Seat all awaiting</button>:<>
+      <span style={{marginLeft:12}}>Seat {count} awaiting players across the open tables?{free<count?` Only ${free} free seats — ${count-free} will stay awaiting. Open a table first?`:''}</span>
+      <button className="uq-btn" onClick={()=>{onSeatAll();setAsk(false);}}>Confirm</button>
+      <button className="uq-btn" onClick={()=>setAsk(false)}>Cancel</button>
+    </>}
+  </div>);
 }
 /* ==== ACTIVITY LOG ==== */
 function LogView({activityLog}) {

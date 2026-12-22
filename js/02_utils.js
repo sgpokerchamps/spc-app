@@ -226,11 +226,46 @@ function awaitingNote(p, now) {
   if (since) parts.push(Math.max(0, Math.floor((now - since) / 60000)) + ' min');
   return parts.join(' \u00b7 ');
 }
+// Active players with no seat, longest wait first. Every Awaiting seats list and Seat all use this order.
+function awaitingPlayers(t) {
+  const since = p => (p.held && p.held.at) || p.registeredAt || 0;
+  return (t.players || []).filter(p => p.status === 'active' && !openSeatOf(t, p)).sort((a, b) => since(a) - since(b));
+}
+// Seats Seat all may use: empty, on an open table, and with no lock of any kind.
+function freeSeatCount(t) {
+  const locks = t.seatLocks || {}, spt = t.seatsPerTable || 9;
+  let n = 0;
+  getTableNumbers(t).forEach(tn => {
+    for (let s = 1; s <= spt; s++) {
+      if (locks[tn + '-' + s] && locks[tn + '-' + s] !== 'none') continue;
+      if (!t.players.some(p => p.status === 'active' && Number(p.tableNum) === tn && Number(p.seatNum) === s)) n++;
+    }
+  });
+  return n;
+}
+// Seat every awaiting player through the normal balancing, one at a time (least-full table first, random seat).
+// Returns {seats:{id:{tableNum,seatNum}}, seated:[player], left:[player]}. Pure apart from rng.
+function planSeatAll(t, rng) {
+  const tables = getTableNumbers(t), spt = t.seatsPerTable || 9;
+  const locks = {};   // a move lock also keeps this seat empty here: seatProblem would refuse it
+  Object.keys(t.seatLocks || {}).forEach(k => { const v = t.seatLocks[k]; if (v && v !== 'none') locks[k] = 'all'; });
+  let players = t.players.map(p => (p.status === 'active' && !openSeatOf(t, p)) ? { ...p, tableNum: null, seatNum: null } : p);
+  const seats = {}, seated = [], left = [];
+  awaitingPlayers(t).forEach(p => {
+    const seat = findSeat(players, tables, spt, locks, { random: true, rng: rng });
+    if (!seat.tableNum || seatProblem({ ...t, players: players }, seat.tableNum, seat.seatNum, { [p.id]: true })) { left.push(p); return; }
+    seats[p.id] = { tableNum: seat.tableNum, seatNum: seat.seatNum }; seated.push(p);
+    players = players.map(x => x.id === p.id ? { ...x, tableNum: seat.tableNum, seatNum: seat.seatNum } : x);
+  });
+  return { seats: seats, seated: seated, left: left };
+}
 /* ---- Day 2 inheritance (multi-parent). Flights are independent; Day 2 combines the ticked ones. ---- */
 function normName(n){ return String(n||'').normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase(); }
 function nameTokenKey(n){ return normName(n).split(' ').sort().join(' '); }
 /* Dedupe survivors by normalised name (best stack wins), count extra bags (qualifications - 1 per name), seat round-robin at the chosen tables. */
-function seatDay2(inheritedPlayers, tableNums, spt, makeId){
+// opts.heldFlights = flight ids whose survivors join later: a player is held only if ALL their bags are from
+// those flights. Held players are active with no seat; everyone else is seated as if they were not there.
+function seatDay2(inheritedPlayers, tableNums, spt, makeId, opts){
   const keyOf=p=>normName(p.name);
   const best={}, counts={}, ctry={}, nice={};
   (inheritedPlayers||[]).forEach(p=>{
@@ -248,13 +283,29 @@ function seatDay2(inheritedPlayers, tableNums, spt, makeId){
   });
   extraBagWinners.sort((a,b)=>b.bags-a.bags||a.name.localeCompare(b.name));
   const tl=(tableNums&&tableNums.length)?[...tableNums].sort((a,b)=>a-b):[1];
-  const seated=deduped.map((p,idx)=>{
-    const tNum=tl[idx%tl.length]; const sNum=Math.floor(idx/tl.length)+1;
+  const heldIds=(opts&&opts.heldFlights)||[];
+  const at=(opts&&opts.at)||Date.now();
+  const flightOf=p=>String(p.srcId||'').replace(/^earlier:/,'');
+  const bags={};
+  (inheritedPlayers||[]).forEach(p=>{ const k=keyOf(p); (bags[k]=bags[k]||[]).push(p); });
+  const uniq=list=>list.filter((x,i)=>x&&list.indexOf(x)===i);
+  const labelOf=list=>uniq(list.map(p=>p.src)).join('/');
+  const isHeld=k=>heldIds.length>0&&bags[k].every(p=>heldIds.indexOf(flightOf(p))>=0);
+  const mixed=Object.keys(bags).filter(k=>!isHeld(k)&&bags[k].some(p=>heldIds.indexOf(flightOf(p))>=0));
+  const heldFrom=[], mixedAlso=[];
+  mixed.forEach(k=>bags[k].forEach(p=>{ if(heldIds.indexOf(flightOf(p))<0) mixedAlso.push(p); }));
+  let heldCount=0, next=0;
+  const seated=deduped.map(p=>{
+    const k=keyOf(p), hold=isHeld(k);
+    let tNum=null, sNum=spt+1;
+    if(hold){ heldCount++; bags[k].forEach(b=>heldFrom.push(b)); }
+    else { tNum=tl[next%tl.length]; sNum=Math.floor(next/tl.length)+1; next++; }
     const bestHistorical=Math.max(p.chipCount||0,p.inheritedChipCount||0);
-    return {...p,id:makeId(),status:'active',bustPosition:null,held:undefined,inherited:true,chipCount:p.chipCount||0,inheritedChipCount:bestHistorical,
+    return {...p,id:makeId(),status:'active',bustPosition:null,held:hold?{from:labelOf(bags[k]),at}:undefined,inherited:true,chipCount:p.chipCount||0,inheritedChipCount:bestHistorical,
       country:p.country||ctry[keyOf(p)]||undefined,tableNum:sNum<=spt?tNum:null,seatNum:sNum<=spt?sNum:null};
   });
-  return {seated,deduped,extraBagWinners,totalExtraBags,chips:deduped.reduce((a,p)=>a+(p.chipCount||0),0)};
+  return {seated,deduped,extraBagWinners,totalExtraBags,chips:deduped.reduce((a,p)=>a+(p.chipCount||0),0),
+    heldCount,heldLabel:labelOf(heldFrom),mixedCount:mixed.length,mixedLabel:labelOf(mixedAlso)};
 }
 /* parents: loaded flight tournaments. aliases: {normalisedVariant: canonicalName} chosen in the preview. */
 /* Short flight label for names like "Daniel Tan (1A)": ME 1A -> 1A. */
