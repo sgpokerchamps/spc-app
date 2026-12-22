@@ -619,13 +619,7 @@ function buildDisplayModel(t) {
     rows=[{label:fs.seats+' seat'+(fs.seats===1?'':'s'),seat:true,text:'Seat',top:-1}];
     if(fs.bubblePos) rows.push({label:fmt.ordinal(fs.bubblePos)+' (bubble)',text:fmt.currency(fs.leftover),top:-1});
   } else {
-    let src=[];
-    if(t.payoutTable&&t.payoutTable.length) src=t.payoutTable;
-    else{
-      const e=(t.players||[]).length+(t.inheritedEntries||0);
-      const pp=t.prizePool||0;
-      if(e>0&&pp>0) src=generatePayoutRows(e,pp,t.eventType==='mysteryBounty');
-    }
+    let src=effectivePayoutTable(t);
     // Split places (players out in the same hand share the prize): one row at the best place, the shared amount and both names.
     const _grp=resolveSplitGroups(t);
     if(_grp.length){
@@ -1013,6 +1007,7 @@ function PlayersView({tournament,activePlayers,bustedPlayers,onAdd,onAddMany,onB
     if(!showBusted&&p.status==='busted')return false;
     return p.name.toLowerCase().includes(search.toLowerCase());
   });
+  const placeById=finishingPlaces(tournament);
   const posLabel=pos=>{if(pos===1)return'1st';if(pos===2)return'2nd';if(pos===3)return'3rd';return pos+'th';};
   // Same amount rule as the Payouts tab / commit payload: deal amount over raw when a deal was made.
   function payoutForPosition(pos){
@@ -1064,11 +1059,11 @@ function PlayersView({tournament,activePlayers,bustedPlayers,onAdd,onAddMany,onB
     }
     const beforeGroups=positionNameGroups(tournament.players);
     const afterGroups=positionNameGroups(phantomSim);
-    const beforeWinner=getWinnerName(tournament.players);
-    const afterWinner=getWinnerName(phantomSim);
+    const beforeWinner=championName(tournament);
+    const afterWinner=championName({...tournament,players:phantomSim});
     const label=names=>names.length>1?`${names.length} players (!)`:(names[0]||'Not yet determined');
     const beforePaid=new Set(), afterPaid=new Set();
-    const rows=(tournament.payoutTable||[]).map(r=>{
+    const rows=effectivePayoutTable(tournament).map(r=>{
       const pos=r.position;
       const amt=(tournament.dealMade&&r.dealAmount!=null)?r.dealAmount:(r.amount||0);
       const beforeNames=pos===1?(beforeWinner?[beforeWinner]:[]):(beforeGroups[pos]||[]);
@@ -1164,7 +1159,7 @@ function PlayersView({tournament,activePlayers,bustedPlayers,onAdd,onAddMany,onB
                 <td>{p.tableNum?`Table ${p.tableNum}`:'—'}</td>
                 <td>{p.seatNum?`Seat ${p.seatNum}`:'—'}</td>
                 <td><span className={`badge ${p.status}`}>{p.status==='active'?'● Active':'✕ Busted'}</span></td>
-                <td style={{color:'#527a5c',fontSize:11}}>{p.bustPosition?posLabel(p.bustPosition):p.status==='active'?'—':'1st'}</td>
+                <td style={{color:'#527a5c',fontSize:11}}>{placeById[p.id]?posLabel(placeById[p.id]):p.status==='active'?'—':'1st'}</td>
                 <td style={{display:'flex',gap:6}}>
                   {p.status==='active'&&<button className="btn-danger-sm" onClick={()=>onBust(p.id)}>Bust out</button>}
                   {p.status==='busted'&&onSwapBust&&<button className="btn-sec" style={{fontSize:12,fontWeight:600,padding:'4px 9px',borderColor:'#5a8ac8',color:'#9dc0f0',background:'rgba(90,138,200,0.14)'}} onClick={()=>{setSwapIntendedId(null);setSwapSearch('');setModal({type:'swap',wrongId:p.id});}} title="Floor busted the wrong player? Correct it here.">Wrong player?</button>}

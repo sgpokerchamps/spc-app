@@ -45,7 +45,40 @@ function getSatelliteLadder(t) {
   const s=getSatelliteSeats(t);
   return s.bubblePos?[{position:s.bubblePos,pct:0,amount:s.leftover,bubble:true}]:[];
 }
-function effectivePayoutTable(t) { return isSatellite(t)?getSatelliteLadder(t):(t.payoutTable||[]); }
+/* ---- The one prize pool and payout table. The Payouts tab, both commits, POTY points, split places, the report, the floor,
+   the screens and the extra-bag export all read these, so what the tab shows is what gets committed. ---- */
+function tournamentPrizePool(t) {
+  // Day 2 has prizePerEntry=0: its pool was computed from the flights and is used as it is
+  if (t.inheritedPrizePool>0 && (t.prizePerEntry||0)===0) return t.prizePool;
+  const entries=(t.players||[]).length+(t.inheritedEntries||0);
+  const ppe=t.prizePerEntry||(t.prizeComponent||0)*(1-(t.adminFeePercent||0)/100);
+  return Math.max(entries>0?Math.round(entries*ppe*100)/100:0, t.guarantee||0);
+}
+function extraBagDeductionOf(t) { return String(t.eventType||'').indexOf('me_')===0 ? (t.extraBagCount||0)*1500 : 0; }
+function payoutPoolOf(t) { return tournamentPrizePool(t)-extraBagDeductionOf(t); }
+// The saved table if there is one (amounts filled from pct where missing), else the computed one.
+function effectivePayoutTable(t) {
+  if (isSatellite(t)) return getSatelliteLadder(t);
+  const pool=payoutPoolOf(t), multiple=t.eventType==='mysteryBounty'?50:100;
+  if (t.payoutTable && t.payoutTable.length) return t.payoutTable.map((r,i)=>r.amount!=null?r:{...r,position:r.position||i+1,amount:pool>0?Math.floor((r.pct||0)/100*pool/multiple)*multiple:0});
+  const entries=(t.players||[]).length+(t.inheritedEntries||0);
+  if (!(entries>0) || !(pool>0)) return [];
+  return generatePayoutRows(entries, pool, multiple===50);
+}
+/* ---- The one rule for finishing places: {playerId: position}. Every busted player at their bustPosition, plus the sole
+   remaining active player (the champion) at 1. Busting the champion afterwards gives the same answer. ---- */
+function finishingPlaces(t) {
+  const out={}; let firstTaken=false;
+  (t.players||[]).forEach(p=>{ if(p.status==='busted'&&p.bustPosition!=null){ out[p.id]=p.bustPosition; if(p.bustPosition===1) firstTaken=true; } });
+  const active=(t.players||[]).filter(p=>p.status==='active');
+  if (active.length===1 && !firstTaken) out[active[0].id]=1;
+  return out;
+}
+function championName(t) {
+  const places=finishingPlaces(t);
+  const first=(t.players||[]).filter(p=>places[p.id]===1).sort((a,b)=>(b.bustedAt||0)-(a.bustedAt||0))[0];
+  return first?first.name:null;
+}
 function satelliteBroadcast(t) {
   if(!isSatellite(t)) return null;
   const s=getSatelliteSeats(t);
@@ -86,7 +119,7 @@ function getFinishingPositions(players) {
 function resolveSplitGroups(t) {
   if (!t || isSatellite(t) || !(t.payoutSplits && t.payoutSplits.length)) return [];
   const rowAt = {};
-  (t.payoutTable||[]).forEach((r,i)=>{ rowAt[r.position||i+1] = r; });
+  effectivePayoutTable(t).forEach((r,i)=>{ rowAt[r.position||i+1] = r; });
   const amt = q => { const r=rowAt[q]; return r ? (Number(r.amount)||0) : 0; };
   const dealAmt = q => { const r=rowAt[q]; return r ? (r.dealAmount!=null ? (Number(r.dealAmount)||0) : (Number(r.amount)||0)) : 0; };
   const fin = getFinishingPositions(t.players);
@@ -118,6 +151,11 @@ function resolvePlacePayouts(t) {
   Object.keys(fin).forEach(n=>{
     const f = fin[n], row = rowAt[f.position]||null;
     out[f.id] = {position:f.position, amount:row?(row.amount||0):0, dealAmount:(t.dealMade&&row&&row.dealAmount!=null)?row.dealAmount:null, split:null};
+  });
+  const places = finishingPlaces(t);
+  (t.players||[]).filter(p=>p.status==='active'&&places[p.id]===1).forEach(p=>{
+    const row = rowAt[1]||null;
+    out[p.id] = {position:1, amount:row?(row.amount||0):0, dealAmount:(t.dealMade&&row&&row.dealAmount!=null)?row.dealAmount:null, split:null};
   });
   resolveSplitGroups(t).forEach(g=>{
     g.ids.forEach(id=>{ out[id] = {position:g.from, amount:g.share, dealAmount:t.dealMade?g.dealShare:null, split:{from:g.from,to:g.to,count:g.count}}; });
@@ -872,15 +910,17 @@ function bagWinnerStatusOf(t, w){
   const key=normalizeNameKey(w.name);
   const pl=(t.players||[]).filter(p=>normalizeNameKey(p.name)===key);
   if(!pl.length) return {text:'not in this tournament',color:'#c87a3a',amount:0};
-  const busted=pl.filter(p=>p.status==='busted').sort((a,b)=>(a.bustPosition||9999)-(b.bustPosition||9999))[0];
-  if(!busted) return {text:'still in',color:'#527a5c',amount:0};
-  const rp=resolvePlacePayouts(t)[busted.id];
-  const row=(t.payoutTable||[]).find(r=>(r.position||0)===busted.bustPosition);
+  const places=finishingPlaces(t);
+  const done=pl.filter(p=>p.status==='busted'||places[p.id]!=null).sort((a,b)=>(places[a.id]||9999)-(places[b.id]||9999))[0];
+  if(!done) return {text:'still in',color:'#527a5c',amount:0};
+  const pos=places[done.id];
+  const rp=resolvePlacePayouts(t)[done.id];
+  const row=effectivePayoutTable(t).find(r=>(r.position||0)===pos);
   const paid=(rp&&rp.split)?(rp.amount>0):!!(row&&(row.amount||0)>0);
   let amount=0;
   if(rp) amount=(t.dealMade&&rp.dealAmount!=null)?rp.dealAmount:rp.amount;
   else if(row) amount=(t.dealMade&&row.dealAmount!=null)?row.dealAmount:(row.amount||0);
-  return paid?{text:'cashed '+busted.bustPosition+' + bag',color:'#3dba6f',amount}:{text:'bag only \u00b7 busted '+busted.bustPosition,color:'#c8973a',amount:0};
+  return paid?{text:'cashed '+pos+' + bag',color:'#3dba6f',amount}:{text:'bag only \u00b7 busted '+pos,color:'#c8973a',amount:0};
 }
 /* The flights (saved on this Mac) in which a bag winner finished ACTIVE, e.g. "1A, 1C, 1D": every parent flight of this Day 2 with a player of the same
    normalised name (honouring parentAliases). Blank if the flights are not saved here. Never throws. */
@@ -1162,20 +1202,16 @@ function generateTournamentReportHTML(t) {
     const entries=t.players.length+(t.inheritedEntries||0);
     const busted=t.players.filter(p=>p.status==='busted').length+(t.inheritedBusted||0);
     const active=t.players.filter(p=>p.status==='active').length;
-    const standings=t.players.filter(p=>p.status==='busted').sort((a,b)=>(a.bustPosition||9999)-(b.bustPosition||9999));
+    const _places=isSatellite(t)?null:finishingPlaces(t);
+    const placeOf=p=>_places?_places[p.id]:p.bustPosition;
+    const standings=t.players.filter(p=>p.status==='busted'||(placeOf(p)!=null&&p.status==='active')).sort((a,b)=>(placeOf(a)||9999)-(placeOf(b)||9999));
     const _sat=isSatellite(t)?getSatelliteSeats(t):null;
-    let payouts=isSatellite(t)?getSatelliteLadder(t):(t.payoutTable||[]);
     const pp=commitPrizePool(t.prizePool);
     const extraBags=t.extraBagCount||0;
     const extraDed=extraBags*1500;
     const payoutPool=pp-extraDed;
-    // If no saved payout table, generate one
-    if(!_sat&&payouts.length===0&&entries>0&&payoutPool>0){
-      payouts=generatePayoutRows(entries,payoutPool,t.eventType==='mysteryBounty');
-    }
-    // Use the amounts actually paid - the same values buildTournamentCommitPayload sends (deal amount when a deal was made,
-    // otherwise the saved row amount). Only fall back to pct x pool for rows that have no amount at all.
-    payouts=payouts.map((p,i)=>({...p,position:p.position||i+1,amount:(t.dealMade&&p.dealAmount!=null)?p.dealAmount:(p.amount!=null?p.amount:Math.round(payoutPool*(p.pct||0)/100))}));
+    // The amounts actually paid - the same values buildTournamentCommitPayload sends (deal amount when a deal was made)
+    const payouts=effectivePayoutTable(t).map((p,i)=>({...p,position:p.position||i+1,amount:(t.dealMade&&p.dealAmount!=null)?p.dealAmount:(p.amount||0)}));
     // Build position→amount lookup for standings
     const payoutMap={};
     payouts.forEach(p=>{payoutMap[p.position]=p;});
@@ -1200,8 +1236,8 @@ td{padding:6px 10px;border-bottom:1px solid #eee}.r{text-align:right}
 </div>${_sat?`<div class="sub">${_sat.seats} seat${_sat.seats===1?'':'s'} awarded (S$${_sat.seatValue.toLocaleString()} each)${_sat.leftover>0?' · Bubble (position '+_sat.bubblePos+') S$'+_sat.leftover.toLocaleString():''}${_sat.overlay>0?' · Overlay S$'+_sat.overlay.toLocaleString()+' (SPC-funded)':''}</div>`:''}
 ${t.extraBagWinners&&t.extraBagWinners.length>0?`<h2>Extra Bag Winners</h2><table><tr><th>Player</th><th>Country</th><th>Bags</th><th class="r">Amount</th></tr>${t.extraBagWinners.map(w=>`<tr><td>${w.name}</td><td>${w.country||'—'}</td><td>×${w.bags} (${w.totalQualifications} flights)</td><td class="r amt">S$${(w.bags*1500).toLocaleString()}</td></tr>`).join('')}</table>`:''}
 <h2>Final Standings</h2><table><tr><th>#</th><th>Player</th><th>Country</th><th>Status</th><th class="r">Payout (S$)</th></tr>
-${active>0?t.players.filter(p=>p.status==='active').map(p=>{const po=payouts.find(x=>(x.position||0)===1);return`<tr><td>—</td><td>${p.name}</td><td>${p.country||'—'}</td><td>Active</td><td class="r">${_sat&&active<=_sat.seats?'Seat':''}</td></tr>`;}).join(''):''}
-${standings.map(p=>{const _rp=_splitMap[p.id];const _isSplit=!!(_rp&&_rp.split);const po=_isSplit?{amount:(t.dealMade&&_rp.dealAmount!=null)?_rp.dealAmount:_rp.amount}:payoutMap[p.bustPosition];const amt=po?po.amount:0;return`<tr><td>${_isSplit?_rp.position+'=':(p.bustPosition||'—')}</td><td>${p.name}</td><td>${p.country||'—'}</td><td>Eliminated</td><td class="r${po?' amt':''}">${_sat&&p.bustPosition&&p.bustPosition<=_sat.seats?'Seat':po?'S$'+amt.toLocaleString():''}</td></tr>`;}).join('')}
+${active>0?t.players.filter(p=>p.status==='active'&&!standings.includes(p)).map(p=>{const po=payouts.find(x=>(x.position||0)===1);return`<tr><td>—</td><td>${p.name}</td><td>${p.country||'—'}</td><td>Active</td><td class="r">${_sat&&active<=_sat.seats?'Seat':''}</td></tr>`;}).join(''):''}
+${standings.map(p=>{const _rp=_splitMap[p.id];const _isSplit=!!(_rp&&_rp.split);const po=_isSplit?{amount:(t.dealMade&&_rp.dealAmount!=null)?_rp.dealAmount:_rp.amount}:payoutMap[placeOf(p)];const amt=po?po.amount:0;return`<tr><td>${_isSplit?_rp.position+'=':(placeOf(p)||'—')}</td><td>${p.name}</td><td>${p.country||'—'}</td><td>${placeOf(p)===1&&!_sat?'Winner':'Eliminated'}</td><td class="r${po?' amt':''}">${_sat&&p.bustPosition&&p.bustPosition<=_sat.seats?'Seat':po?'S$'+amt.toLocaleString():''}</td></tr>`;}).join('')}
 </table></body></html>`;
     return html;
 }
@@ -1346,6 +1382,23 @@ function validateCommitPayload(payload,t){
   const warn=msg=>errors.push({level:'warn',msg});
   const results=payload.results||[];
   const idx=loadMemberIndex();
+  // 'block' problems cannot be overridden by either commit.
+  const block=msg=>errors.push({level:'error',block:true,msg});
+  if(t){
+    const stillIn=(t.players||[]).filter(p=>p.status==='active').length;
+    if(stillIn>1&&!t.dealMade) block(stillIn+' players are still in. Finish the event (or record a deal) before committing.');
+    const pool=payload.tournament.prize_pool;
+    if(!isSatellite(t)&&pool>0){
+      const paid=results.reduce((s,r)=>s+((r.payout_amount_deal!=null?r.payout_amount_deal:r.payout_amount)||0),0);
+      // In a deal the players still in have no place yet, so their money is not in the payload; block only if the table itself is empty
+      const openDeal=t.dealMade&&stillIn>1&&effectivePayoutTable(t).some(r=>(r.amount||0)>0);
+      if(!(paid>0)&&!openDeal) block('No payouts in this commit \u2014 check the Payouts tab.');
+      else if(paid>0) {
+        const expected=pool-extraBagDeductionOf(t);
+        if(Math.abs(paid-expected)>200) warn('Payouts add up to S$'+paid.toLocaleString()+', but the prize pool'+(extraBagDeductionOf(t)?' less extra bags':'')+' is S$'+expected.toLocaleString());
+      }
+    }
+  }
 
   // Two players sharing a bust position would both be paid that place's prize.
   const namesByPos={};
@@ -1403,7 +1456,8 @@ function buildTournamentCommitPayload(t) {
   // Day 2 only sees survivors; the TD enters flight-aggregated unique/re-entry counts on the Payouts tab.
   const useFlightAgg=t.eventType==='me_d2'&&t.flightUniqueEntries!=null&&t.flightReentries!=null;
 
-  let payouts=isSatellite(t)?[]:(t.payoutTable||[]);
+  const payouts=isSatellite(t)?[]:effectivePayoutTable(t);
+  const places=finishingPlaces(t);
   const payoutMap={};
   payouts.forEach((p,i)=>{payoutMap[p.position||i+1]=p;});
 
@@ -1413,16 +1467,17 @@ function buildTournamentCommitPayload(t) {
   const bounties=t.bounties||{};
 
   const placePay=resolvePlacePayouts(t);
-  const busted=t.players.filter(p=>p.status==='busted').sort((a,b)=>(a.bustPosition||9999)-(b.bustPosition||9999));
-  busted.forEach(p=>{
-    const payoutRow=payoutMap[p.bustPosition]||null;
+  // every finished player: the busted, and the champion if not busted
+  const finished=t.players.filter(p=>p.status==='busted'||places[p.id]!=null).sort((a,b)=>(places[a.id]||9999)-(places[b.id]||9999));
+  finished.forEach(p=>{
+    const payoutRow=payoutMap[places[p.id]]||null;
     const payoutAmt=payoutRow?(payoutRow.amount||0):0;
     const sp=(placePay[p.id]&&placePay[p.id].split)?placePay[p.id]:null;  // split place: shared amount, recorded at the best place
     results.push({
       member_id:memberIdFor(p.name),
       player_name:canon(p.name),
       country:p.country||null,
-      bust_position:sp?sp.position:(p.bustPosition||null),
+      bust_position:sp?sp.position:(places[p.id]||null),
       payout_amount:sp?sp.amount:payoutAmt,
       payout_amount_deal:sp?sp.dealAmount:((t.dealMade&&payoutRow&&payoutRow.dealAmount!=null)?payoutRow.dealAmount:null),
       extra_bag_amount:0,

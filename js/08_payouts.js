@@ -84,10 +84,7 @@ function ImportPayoutPanel({tournament, entries, prizePool, payoutPrizePool, ext
 function PayoutsView({tournament, activePlayers, onUpdate, onPublish, onUnpublish}) {
   const entries = tournament.players.length+(tournament.inheritedEntries||0);
   const guarantee = tournament.guarantee||0;
-  // Day 2 has prizePerEntry=0 — use the already-computed tournament.prizePool directly
-  const prizePool = (tournament.inheritedPrizePool>0 && (tournament.prizePerEntry||0)===0)
-    ? tournament.prizePool
-    : Math.max(entries>0?Math.round(entries*(tournament.prizePerEntry||(tournament.prizeComponent||0)*(1-(tournament.adminFeePercent||0)/100))*100)/100:0, guarantee);
+  const prizePool = tournamentPrizePool(tournament);
   const overGuarantee = guarantee>0 && prizePool>guarantee;
 
   const isMainEvent = tournament.eventType && tournament.eventType.startsWith('me_');
@@ -155,14 +152,12 @@ function PayoutsView({tournament, activePlayers, onUpdate, onPublish, onUnpublis
   }
   const [itmInput,setItmInput] = useState(tournament.itmPercent||15);
   const [placesInput,setPlacesInput] = useState(()=>Math.max(1,Math.floor((entries||1)*(tournament.itmPercent||15)/100)));
-  const [rows,setRows] = useState(()=>{
-    if (tournament.payoutTable && tournament.payoutTable.length) return tournament.payoutTable;
-    const _initPool = prizePool - (isMainEvent?(tournament.extraBagCount||0)*EXTRA_BAG_RATE:0);
-    const _pool = _initPool>0 ? _initPool : (guarantee>0 ? guarantee : 0);
-    // Use actual entries, or estimate from guarantee, or minimum 50 for structure
-    const _entries = entries>0 ? entries : guarantee>0 ? Math.max(50,Math.ceil(guarantee/Math.max(tournament.prizeComponent||500,1))) : 50;
-    return generatePayoutRows(_entries, _pool>0?_pool:0, tournament.eventType==='mysteryBounty');
-  });
+  // No saved table = show exactly what would be committed (effectivePayoutTable), following entries and pool.
+  const hasSavedTable = !!(tournament.payoutTable && tournament.payoutTable.length);
+  const [rows,setRows] = useState(()=>effectivePayoutTable(tournament));
+  useEffect(()=>{
+    if (!hasSavedTable) setRows(effectivePayoutTable(tournament));
+  },[tournament.id,entries,payoutPrizePool,hasSavedTable]);
 
   // When the payout pool changes, keep the percentages and recalculate the amounts (shared rounding, 1st topped up).
   // A saved table is also written back, so the floor, the screens and the commit never carry amounts from an older
@@ -170,15 +165,13 @@ function PayoutsView({tournament, activePlayers, onUpdate, onPublish, onUnpublis
   // overwrite figures a TD typed by hand. dealAmount and other per-row fields are left untouched.
   useEffect(()=>{
     if (!(payoutPrizePool>0)) return;
-    const saved = !!(tournament.payoutTable && tournament.payoutTable.length);
-    if (saved) {
-      if (tournament.payoutPoolBasis===payoutPrizePool) return;
-      if (tournament.payoutPoolBasis==null) { onUpdate({payoutPoolBasis:payoutPrizePool}); return; }
-    }
+    if (!hasSavedTable) return;
+    if (tournament.payoutPoolBasis===payoutPrizePool) return;
+    if (tournament.payoutPoolBasis==null) { onUpdate({payoutPoolBasis:payoutPrizePool}); return; }
     const fresh = payoutAmountsFromPcts(rows.map(r=>r.pct), payoutPrizePool, payoutMultiple);
     const next = rows.map((r,i)=>({...r,amount:fresh[i].amount}));
     setRows(next);
-    if (saved) onUpdate({payoutTable:next,payoutPoolBasis:payoutPrizePool});
+    onUpdate({payoutTable:next,payoutPoolBasis:payoutPrizePool});
   },[payoutPrizePool]);
 
   const isMBEvent = tournament.eventType==='mysteryBounty';
@@ -268,7 +261,7 @@ function PayoutsView({tournament, activePlayers, onUpdate, onPublish, onUnpublis
     const pos=finishPositions[n].position;
     (positionNames[pos]=positionNames[pos]||[]).push(n);
   });
-  const winnerName = getWinnerName(tournament.players);
+  const winnerName = championName(tournament);
 
   /* ---- Split places: N players out in the same hand share the prize of the places they occupy ---- */
   const splitGroups = resolveSplitGroups({...tournament,payoutTable:rows});
@@ -306,6 +299,8 @@ function PayoutsView({tournament, activePlayers, onUpdate, onPublish, onUnpublis
     const evName = tournament.name||getEventType(tournament.eventType)||'Event';
     const payload = buildTournamentCommitPayload(tournament);
     const problems = validateCommitPayload(payload, tournament);
+    const blocked = problems.filter(p=>p.block);
+    if(blocked.length){ alert(blocked.map(p=>p.msg).join('\n')); return; }
     if(problems.length && !confirm('Please review before committing:\n\n'+problems.map(p=>(p.level==='error'?'[!] ':'[?] ')+p.msg).join('\n')+'\n\nCommit anyway?')) return;
     let confirmMsg = `${tournament.testMode?'[TEST MODE - hidden from history and stats] ':''}Commit ${evName} to cloud? Prize pool S$${(tournament.prizePool||0).toLocaleString()}, ${payload.results.length} players.`;
     if(hasBounty){

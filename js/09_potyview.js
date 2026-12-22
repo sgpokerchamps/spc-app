@@ -31,10 +31,7 @@ function POTYView({tournament}) {
         players[s.player_name] = {points:s.points, events:Array.isArray(s.events_played)?s.events_played:[]};
       });
       const committed = (data.commits||[]).map(c=>c.tournament_id);
-      const undoHistory = (data.commits||[]).slice().reverse().map(c=>({
-        tournamentId:c.tournament_id, tournamentName:c.tournament_name, date:c.committed_at,
-        pointsAdded:c.points_added, commitId:c.id,
-      }));
+      const undoHistory = potyUndoHistory(data.commits);
       const newPoty = {year:yr, players, committed, aliases:(poty.aliases||{}), undoHistory};
       setPoty(newPoty);
       savePOTY(newPoty);
@@ -63,7 +60,8 @@ function POTYView({tournament}) {
     setSearchFilter('');
     // syncFromCloud will be triggered by the useEffect on selectedYear change
   }
-  function startCommit(){if(activePlayers>0){if(!confirm('WARNING: Tournament still has '+activePlayers+' active players. Points will be incomplete.\n\nCommit now?'))return;}const pts=getPotyPoints(tournament);if(pts.length===0){alert('No POTY points — no payouts found.');return;}// Standings names are the members-table name in upper case. Match case-insensitively so 'Calvin Tan' finds 'CALVIN TAN' without a manual link.
+  function blockedReason(){return validateCommitPayload(buildTournamentCommitPayload(tournament),tournament).filter(p=>p.block).map(p=>p.msg).join('\n');}
+  function startCommit(){const why=blockedReason();if(why){alert(why);return;}if(activePlayers>1){if(!confirm('WARNING: Tournament still has '+activePlayers+' active players (deal recorded). Points will be incomplete.\n\nCommit now?'))return;}const pts=getPotyPoints(tournament);if(pts.length===0){alert('No POTY points — no payouts found.');return;}// Standings names are the members-table name in upper case. Match case-insensitively so 'Calvin Tan' finds 'CALVIN TAN' without a manual link.
     // A saved alias only counts while its target still exists in the standings (stale aliases to renamed rows are ignored).
     const _idx=loadMemberIndex();const _byUpper={};Object.keys(poty.players).forEach(k=>{_byUpper[k.toUpperCase()]=k;});
     const resolved=pts.map(p=>{const alias=poty.aliases[p.name];const aliasOk=alias&&poty.players[alias]?alias:null;return{...p,potyName:aliasOk||(poty.players[p.name]?p.name:null)||_byUpper[canonicalPlayerName(p.name,_idx).toUpperCase()]||_byUpper[String(p.name).toUpperCase()]||null};});setPendingPoints(resolved);setShowCommit(true);setLinkingIdx(-1);}
@@ -71,6 +69,8 @@ function POTYView({tournament}) {
   function createNew(idx){const updated=[...pendingPoints];updated[idx]={...updated[idx],potyName:canonicalPlayerName(updated[idx].name,loadMemberIndex()).toUpperCase()};setPendingPoints(updated);setLinkingIdx(-1);}
   async function confirmCommit(){
     if(tournament.testMode){alert('This tournament is in TEST MODE - POTY commit is disabled so test data cannot reach the standings.');return;}
+    const why=blockedReason();
+    if(why){alert(why);return;}
     const unlinked=pendingPoints.filter(p=>!p.potyName);
     if(unlinked.length>0){alert(unlinked.length+' unlinked players.');return;}
     const totalPts=pendingPoints.reduce((s,p)=>s+p.points,0);
@@ -140,9 +140,20 @@ function POTYView({tournament}) {
   }
   async function undoLastCommit(){
     if(!hasUndo)return;
-    const lc=poty.undoHistory[0];
-    if(!confirm('Undo cloud commit from "'+lc.tournamentName+'"?'))return;
-    setIsSyncing(true); setSyncStatus('Undoing on cloud…');
+    // Always pick the target from a fresh list, never from what this Mac last synced.
+    let lc;
+    setIsSyncing(true); setSyncStatus('Reading the commit list…');
+    try {
+      const res = await staffFetch('https://spc-members.onrender.com/api/poty/'+selectedYear);
+      if(!res){ setSyncStatus('Not sent'); setIsSyncing(false); return; }
+      if(!res.ok) throw new Error('HTTP '+res.status);
+      lc = potyUndoHistory((await res.json()).commits)[0];
+    } catch(e) {
+      alert('Undo not started: could not read the commit list ('+e.message+').'); setSyncStatus('⚠ Undo failed'); setIsSyncing(false); return;
+    }
+    if(!lc){ alert('There is no POTY commit to undo.'); setSyncStatus(''); setIsSyncing(false); return; }
+    if(!confirm(potyUndoMessage(lc))){ setSyncStatus(''); setIsSyncing(false); return; }
+    setSyncStatus('Undoing on cloud…');
     try {
       const res = await staffFetch('https://spc-members.onrender.com/api/poty/undo', {
         method:'POST',
@@ -170,7 +181,7 @@ function POTYView({tournament}) {
         <button onClick={()=>syncFromCloud(selectedYear)} disabled={isSyncing} style={{padding:'5px 12px',background:'transparent',border:'1px solid #1a5c3a',color:isSyncing?'#527a5c':'#4caf82',fontSize:11,fontWeight:600,borderRadius:5,cursor:isSyncing?'wait':'pointer',fontFamily:'inherit'}}>{isSyncing?'⟳ Syncing…':'🔄 Sync POTY'}</button>
       </div>
     </div>
-    {isCurrentYear&&activePlayers>0&&<div style={{background:'#2a1c06',border:'1px solid #c8973a',borderRadius:6,padding:'8px 14px',marginBottom:12,fontSize:12,color:'#c8973a'}}>⚠ Tournament has {activePlayers} active players. Commit after event finishes.</div>}
+    {isCurrentYear&&activePlayers>1&&<div style={{background:'#2a1c06',border:'1px solid #c8973a',borderRadius:6,padding:'8px 14px',marginBottom:12,fontSize:12,color:'#c8973a'}}>⚠ Tournament has {activePlayers} active players. Commit after event finishes.</div>}
     <div style={{display:'flex',gap:8,marginBottom:16,flexWrap:'wrap'}}>
       {isCurrentYear&&!isSatellite(tournament)&&(!isCommitted?<button className="sf-btn" style={{width:'auto',borderColor:'#c8973a',color:'#c8973a'}} onClick={startCommit}>🏆 Commit this event to POTY</button>:<span style={{fontSize:12,color:'#3dba6f',padding:'7px 10px'}}>✓ This event already committed</span>)}
       {isCurrentYear&&hasUndo&&<button className="sf-btn" style={{width:'auto',borderColor:'#c87a3a',color:'#c87a3a'}} onClick={undoLastCommit}>↩ Undo last commit</button>}
