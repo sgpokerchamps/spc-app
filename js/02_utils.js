@@ -707,6 +707,38 @@ function withFloorResult(t, actionId, ok, text) {
   return { ...t, floorResults: [...kept, { actionId: actionId, ok: ok, text: text, ts: now }].slice(-20) };
 }
 
+/* Prize and bounty pools for a changed player list. Every path that adds or removes an entry at the desk or counter uses this. */
+function entryPools(t, players) {
+  const totalE=players.length+(t.inheritedEntries||0);
+  let prizePool;
+  if(t.inheritedPrizePool>0&&t.prizePerEntry===0){
+    // Day 2: prize pool is fixed from carry-forward, doesn't grow with new entries
+    prizePool=t.inheritedPrizePool;
+  } else {
+    const ppe=t.prizePerEntry!=null&&t.prizePerEntry>0?t.prizePerEntry:(t.prizeComponent||0)*(1-(t.adminFeePercent||0)/100);
+    prizePool=Math.max(Math.round(totalE*ppe*100)/100,t.guarantee||0);
+  }
+  return {prizePool, bountyPool:t.bountyAmount>0?Math.round(totalE*t.bountyAmount):0};
+}
+/* ---- Counter "Undo": removes exactly one registration, by player id, within UNDO_REG_MS of it. Never "the newest player". ---- */
+const UNDO_REG_MS = 15*60*1000;
+function undoRegistration(t, playerId, actionId, now) {
+  const p=(t.players||[]).find(x=>x.id===playerId);
+  const refuse=text=>withFloorResult(t,actionId,false,text);
+  if(!p) return refuse("Can't undo \u2014 that registration is no longer in the event.");
+  if(p.status!=='active') return refuse("Can't undo \u2014 "+p.name+" has already busted");
+  if(p.inherited || now-(p.registeredAt||0)>UNDO_REG_MS) return refuse("Can't undo "+p.name+" \u2014 registered more than 15 minutes ago. Ask the desk.");
+  const log=t.regLog||[];
+  let li=log.findIndex(r=>r.playerId===p.id);
+  if(li<0) li=log.findIndex(r=>!r.playerId&&r.name===p.name&&!r.isDup);
+  const players=t.players.filter(x=>x.id!==p.id);
+  const nm=(typeof EVENT_CONFIGS!=='undefined'&&EVENT_CONFIGS[t.eventType]&&EVENT_CONFIGS[t.eventType].short)||t.name||'event';
+  const where=p.tableNum?'T'+p.tableNum+' S'+p.seatNum:'unseated';
+  const detail='Registration undone at counter: '+p.name+' ('+nm+', '+where+') \u2014 refund S$'+(t.buyin||0).toLocaleString('en-US');
+  return withFloorResult({...t, players, regLog:li>=0?[...log.slice(0,li),...log.slice(li+1)]:log, ...entryPools(t,players),
+    activityLog:[...(t.activityLog||[]),{ts:now,type:'register',detail}]}, actionId, true, p.name+' undone \u2014 refund S$'+(t.buyin||0).toLocaleString('en-US'));
+}
+
 // QR parser — boarding pass string is semicolon-delimited; name is at index 3
 function countryFlag(cc){if(!cc)return'';try{return String.fromCodePoint(...[...cc.toUpperCase()].map(c=>0x1F1E6+c.charCodeAt(0)-65));}catch(e){return cc.toUpperCase();}}
 function pf(p){if(!p||!p.country)return'';return' '+countryFlag(p.country);}

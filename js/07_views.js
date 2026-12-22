@@ -132,12 +132,13 @@ function RegisterView({tournament, onRegister, onSetMode, onAssignSeat, onSeatAl
       if(onRegAction) onRegAction('override', name);
     }
 
-    onRegister(name, false, country);
+    const pid = uid();
+    onRegister(name, false, country, pid);
     SoundEngine.register();
 
     // Find the seat that was just assigned (last registered player)
     // We look it up after state update — store it for the log
-    const logEntry = {name, country, isDup, isReentry, ts: Date.now(), tableNum: null, seatNum: null};
+    const logEntry = {name, country, isDup, isReentry, ts: Date.now(), tableNum: null, seatNum: null, playerId: pid};
     addToLog(logEntry);
   }
 

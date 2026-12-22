@@ -359,7 +359,12 @@ function getFloorHTML() {
 
 
 const COUNTER_CSS = '*{box-sizing:border-box;margin:0;padding:0}html,body{background:#06090a;color:#e4f0e8;font-family:-apple-system,BlinkMacSystemFont,sans-serif;height:100%;overflow-x:hidden}.reg-header{background:#08120a;border-bottom:1px solid #152018;padding:14px 20px;display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:10}.reg-brand{font-size:14px;font-weight:700;letter-spacing:2px;color:#c8973a;text-transform:uppercase}.reg-dot{width:8px;height:8px;border-radius:50%;background:#e05a5a;transition:.3s}.reg-dot.on{background:#3dba6f}.reg-stats{display:flex;border-bottom:1px solid #152018}.rs{flex:1;padding:10px 8px;text-align:center;border-right:1px solid #152018}.rs:last-child{border-right:none}.rs-lbl{font-size:9px;letter-spacing:1.5px;text-transform:uppercase;color:rgba(255,255,255,.5);margin-bottom:2px;font-weight:600}.rs-val{font-size:18px;font-weight:700;color:#e4f0e8}.rs-val.green{color:#3dba6f}.reentry-strip{padding:8px 20px;font-size:11px;border-bottom:1px solid #152018;display:none;align-items:center;justify-content:space-between}.reentry-strip.open{display:flex;background:#0a1f0d}.reentry-strip.closed{display:flex;background:#1a0a0a}.re-lbl{font-weight:700}.reentry-strip.open .re-lbl{color:#3dba6f}.reentry-strip.closed .re-lbl{color:#e05a5a}.re-desc{color:rgba(255,255,255,.4);font-size:10px}.scan-area{padding:20px;max-width:600px;margin:0 auto}.scan-box{background:#060e09;border:2px solid #1a2e22;border-radius:12px;padding:18px 20px;margin-bottom:16px;transition:.15s}.scan-box:focus-within{border-color:#c8973a}.scan-label{font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#7aaa82;margin-bottom:8px;font-weight:600}.scan-input{width:100%;background:transparent;border:none;outline:none;font-size:20px;color:#e8f0ea;caret-color:#c8973a;font-weight:500}.scan-input::placeholder{color:#2a4a35}.scan-hint{font-size:12px;color:#527a5c;margin-top:6px}.last-reg{background:#0b1610;border:1px solid #1a2e22;border-radius:12px;padding:16px 20px;margin-bottom:16px;display:none}.last-reg.show{display:block}.last-reg.dup{background:#1a1004;border-color:#2a1c06}.lr-name{font-size:22px;font-weight:700;color:#b2d4ba;margin-bottom:4px}.lr-seat{font-size:14px;color:#3dba6f;font-weight:600}.lr-seat.pending{color:#c8973a}.lr-badge{display:inline-block;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:700;margin-left:8px}.lr-badge.dup{background:#1a0a0a;color:#c87a40;border:1px solid #3a2010}.lr-badge.reentry{background:#0d0816;color:#9b7bce;border:1px solid #2a1a40}.reg-log{background:#060e09;border:1px solid #1a2e22;border-radius:12px;overflow:hidden}.rl-hdr{padding:10px 16px;border-bottom:1px solid #1a2e22;display:flex;justify-content:space-between}.rl-title{font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#7aaa82;font-weight:600}.rl-count{font-size:12px;color:#7aaa82}.rl-list{max-height:400px;overflow-y:auto}.rl-row{display:flex;align-items:center;gap:10px;padding:9px 16px;border-bottom:1px solid #0e1a12}.rl-row:last-child{border-bottom:none}.rl-row.dup-row{background:#0f0c04}.rl-num{font-size:12px;color:#7aaa82;width:24px;text-align:right;font-weight:500}.rl-name{flex:1;font-size:14px;color:#b2d4ba;font-weight:500}.rl-seat{font-size:13px;color:#3dba6f;font-weight:600}.rl-time{font-size:11px;color:#7aaa82;font-weight:500}.rl-empty{padding:24px;text-align:center;color:#3a5a42;font-size:13px}.toast{z-index:2000;position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#3dba6f;color:#04080a;padding:10px 22px;border-radius:8px;font-size:14px;font-weight:600;opacity:0;transition:.3s;pointer-events:none;z-index:999}.toast.show{opacity:1}.toast.error{background:#e05a5a;color:#fff;top:64px;bottom:auto}.suggest-list{position:absolute;left:0;right:0;top:100%;background:#0b1610;border:1px solid #1a2e22;border-radius:0 0 10px 10px;max-height:200px;overflow-y:auto;z-index:20;display:none}.suggest-list.show{display:block}.suggest-item{padding:10px 16px;font-size:15px;color:#b2d4ba;cursor:pointer;border-bottom:1px solid #0e1a12}.suggest-item:active,.suggest-item:hover{background:#112016;color:#3dba6f}.suggest-id{font-size:11px;color:#527a5c;margin-left:8px}.member-sync-bar{padding:8px 20px;border-bottom:1px solid #152018;background:#0a0a18;display:flex;align-items:center;gap:10px}.member-count{font-size:11px;color:#7a7aaa;font-weight:500}.rl-search{display:flex;gap:8px;padding:8px 16px;border-bottom:1px solid #1a2e22}.rl-search-input{flex:1;min-width:0;background:#08120a;border:1px solid #1a2e22;border-radius:8px;outline:none;font-size:16px;color:#e8f0ea;padding:8px 12px}.rl-search-input:focus{border-color:#c8973a}.rl-search-clear{display:none;background:#0d1a0f;border:1px solid #1a2e22;border-radius:8px;color:#7aaa82;font-size:13px;padding:0 14px}.rl-search-clear.show{display:block}';
-const COUNTER_CSS_NEW = `.hdr{padding:16px 20px;border-bottom:1px solid #152018}
+const COUNTER_CSS_NEW = `.undo-btn{flex:none;background:none;border:1px solid #6a3a2a;color:#e0a080;border-radius:6px;padding:6px 14px;font-size:13px;font-weight:700;cursor:pointer}
+#lr-undo .undo-btn{margin-top:10px}
+.undo-ask{position:fixed;left:12px;right:12px;bottom:80px;z-index:1500;background:#1a0e08;border:2px solid #c8763a;border-radius:12px;padding:16px 20px;font-size:17px;color:#e4f0e8;max-width:560px;margin:0 auto}
+.undo-ask .ua-btns{display:flex;gap:10px;margin-top:12px}.undo-ask button{flex:1;min-height:44px;border-radius:8px;font-size:15px;font-weight:800;cursor:pointer}
+.undo-ask .ua-yes{background:#c8473a;border:none;color:#fff}.undo-ask .ua-no{background:none;border:1px solid #355040;color:#b2d4ba}
+.hdr{padding:16px 20px;border-bottom:1px solid #152018}
 .hdr-big{font-size:28px;font-weight:800;letter-spacing:.5px;text-transform:uppercase;line-height:1.1}
 .hdr-sub{font-size:14px;opacity:.85;margin-top:4px}
 .hdr-strip{margin-top:8px;font-size:15px;font-weight:700;padding:5px 10px;border-radius:6px;background:rgba(0,0,0,.18);display:inline-block}
@@ -399,7 +404,8 @@ const COUNTER_BODY = `<div class="reg-header"><div class="reg-brand">SPC Registr
 <div class="scan-area"><div class="member-sync-bar"><span class="member-count" id="member-count">Members: syncing...</span></div>
 <div class="scan-box" style="position:relative"><div class="scan-label">Scan SPC card / boarding pass / type name + Enter</div><input class="scan-input" id="scan" placeholder="Ready to scan..." autocomplete="off" autocorrect="off" spellcheck="false"><div class="suggest-list" id="suggest-list"></div></div>
 <div class="pick" id="pick" style="display:none"></div>
-<div class="last-reg" id="last-reg"><div class="lr-event" id="lr-event"></div><div class="lr-name" id="lr-name"></div><div class="lr-seat" id="lr-seat"></div><div id="lr-warn"></div></div>
+<div class="last-reg" id="last-reg"><div class="lr-event" id="lr-event"></div><div class="lr-name" id="lr-name"></div><div class="lr-seat" id="lr-seat"></div><div id="lr-warn"></div><div id="lr-undo"></div></div>
+<div class="undo-ask" id="undo-ask" style="display:none"></div>
 <div class="reg-log"><div class="rl-hdr"><span class="rl-title">Registrations</span><span class="rl-count" id="rl-count">0</span></div><div class="rl-tabs" id="rl-tabs"></div><div class="rl-search"><input class="rl-search-input" id="rl-search" type="search" placeholder="Search name (all events)..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"><button class="rl-search-clear" id="rl-search-clear" type="button">Clear</button></div><div class="rl-list" id="rl-list"><div class="rl-empty">No registrations yet</div></div></div></div>
 <div class="toast" id="toast"></div>`;
 
@@ -593,7 +599,71 @@ function counterClient() {
     });
   }
 
+  /* ---- undo a registration (this entry only, by player id; the desk enforces the 15 minute limit and the bust rule) ---- */
+  var UNDO_MS = 15 * 60000;
+  var lastReg = null;       // {eventId, playerId, name, ts} for the last-registration card
+  var undoAsk = null;       // {eventId, playerId, name}
+  var undoWait = {};        // actionId -> {eventId, name, ts}: waiting for the desk's answer
+  var undone = {};          // playerIds this page has already asked to undo
+  function isActiveId(eventId, pid) {
+    var t = states[eventId] && states[eventId].tournament; if (!t) return false;
+    if ((t.unseated || []).some(function(u) { return u.id === pid; })) return true;
+    return (t.tableMap || []).some(function(tb) { return (tb.players || []).some(function(p) { return p.id === pid; }); });
+  }
+  function canUndo(eventId, pid, ts) { return !!pid && !undone[pid] && nowSrv() - ts < UNDO_MS && isActiveId(eventId, pid); }
+  function undoBtn(eventId, pid, name) { return '<button type="button" class="undo-btn" data-uev="' + esc(eventId) + '" data-upid="' + esc(pid) + '" data-uname="' + esc(name) + '">Undo</button>'; }
+  function renderLastUndo() {
+    var box = document.getElementById('lr-undo');
+    var h = lastReg && canUndo(lastReg.eventId, lastReg.playerId, lastReg.ts) ? undoBtn(lastReg.eventId, lastReg.playerId, lastReg.name) : '';
+    if (box.innerHTML !== h) box.innerHTML = h;
+  }
+  function renderUndoAsk() {
+    var box = document.getElementById('undo-ask');
+    var e = undoAsk && evById(undoAsk.eventId);
+    if (!e) { undoAsk = null; box.style.display = 'none'; box.innerHTML = ''; return; }
+    var h = 'Undo <b>' + esc(undoAsk.name) + '</b> in <b>' + esc(e.short) + '</b>? Remove the entry and refund ' + money(e.buyin) + '.<div class="ua-btns"><button type="button" class="ua-yes">Undo and refund</button><button type="button" class="ua-no">Keep</button></div>';
+    box.style.display = 'block';
+    if (box.getAttribute('data-h') === h && box.innerHTML) return;
+    box.setAttribute('data-h', h); box.innerHTML = h;
+    box.querySelector('.ua-yes').addEventListener('click', confirmUndo);
+    box.querySelector('.ua-no').addEventListener('click', function() { undoAsk = null; renderUndoAsk(); scanInput.focus(); });
+  }
+  function confirmUndo() {
+    var u = undoAsk; if (!u) return;
+    undoAsk = null; renderUndoAsk();
+    undone[u.playerId] = true; renderLastUndo(); renderLog();
+    sendAction({ type: 'undo-registration', playerId: u.playerId }, u.eventId).then(function(res) {
+      undoWait[res.actionId] = { eventId: u.eventId, playerId: u.playerId, ts: Date.now() };
+      setTimeout(poll, 500);
+    }, function() { delete undone[u.playerId]; });
+    scanInput.focus();
+  }
+  function checkUndoResults() {
+    Object.keys(undoWait).forEach(function(aid) {
+      var w = undoWait[aid];
+      var list = (states[w.eventId] && states[w.eventId].tournament && states[w.eventId].tournament.floorResults) || [];
+      var r = list.filter(function(x) { return x.actionId === aid; })[0];
+      if (r) {
+        delete undoWait[aid];
+        showToast(r.text, r.ok ? '' : 'error');
+        if (!r.ok) delete undone[w.playerId];
+        else if (lastReg && lastReg.playerId === w.playerId) { lastReg = null; document.getElementById('last-reg').className = 'last-reg'; }
+      } else if (Date.now() - w.ts > 10000) {
+        delete undoWait[aid]; delete undone[w.playerId];
+        showToast('No answer from the desk. Check the list before refunding.', 'error');
+      }
+    });
+  }
+  document.addEventListener('click', function(ev) {
+    var b = ev.target && ev.target.closest ? ev.target.closest('.undo-btn') : null;
+    if (!b) return;
+    undoAsk = { eventId: b.getAttribute('data-uev'), playerId: b.getAttribute('data-upid'), name: b.getAttribute('data-uname') };
+    renderUndoAsk();
+  });
+
   function showResult(e, name, country, res) {
+    lastReg = res.playerId ? { eventId: e.id, playerId: res.playerId, name: name, ts: nowSrv() } : null;
+    renderLastUndo();
     var lr = document.getElementById('last-reg');
     lr.className = 'last-reg show' + (res.isDup ? ' dup' : '');
     var ev = document.getElementById('lr-event');
@@ -664,7 +734,7 @@ function counterClient() {
       var st = states[e.id]; var lg = st && st.tournament && st.tournament.regLog || [];
       lg.forEach(function(r, i) {
         if (q && (r.name || '').toLowerCase().indexOf(q) < 0) return;
-        rows.push({ ev: e, num: lg.length - i, name: r.name, country: r.country, isDup: r.isDup, isReentry: !!r.isReentry, late: !!r.late, time: new Date(r.ts || Date.now()), table: r.tableNum, seat: r.seatNum });
+        rows.push({ ev: e, pid: r.playerId, ts: r.ts, isDup: r.isDup, num: lg.length - i, name: r.name, country: r.country, isDup: r.isDup, isReentry: !!r.isReentry, late: !!r.late, time: new Date(r.ts || Date.now()), table: r.tableNum, seat: r.seatNum });
       });
     });
     rows.sort(function(a, b) { return b.time - a.time; });
@@ -687,7 +757,7 @@ function counterClient() {
       var ts = pad2(r.time.getHours()) + ':' + pad2(r.time.getMinutes()) + ':' + pad2(r.time.getSeconds());
       return '<div class="rl-row' + (r.isDup ? ' dup-row' : '') + '">' + (res.multi || rlFilter ? '<span class="rl-tag" style="background:' + esc(r.ev.color || '#888') + '">' + esc(r.ev.short) + '</span>' : '<span class="rl-num">' + r.num + '</span>') +
         '<span class="rl-name">' + esc(r.name) + (r.country ? ' ' + countryFlag(r.country) : '') + (r.isDup ? ' <span class="lr-badge dup">DUP</span>' : '') + (r.isReentry && !r.isDup ? ' <span class="lr-badge reentry">RE-ENTRY</span>' : '') + (r.late ? ' <span class="lr-badge late">LATE</span>' : '') + '</span>' +
-        '<span class="rl-seat">' + seatStr + '</span><span class="rl-time">' + ts + '</span></div>';
+        '<span class="rl-seat">' + seatStr + '</span><span class="rl-time">' + ts + '</span>' + (!r.isDup && canUndo(r.ev.id, r.pid, r.ts) ? undoBtn(r.ev.id, r.pid, r.name) : '') + '</div>';
     }).join('');
     lst.scrollTop = scroll;
   }
@@ -725,7 +795,7 @@ function counterClient() {
       events.forEach(function(e) {
         seen[e.id] = true;
         var sq = (stSeq[e.id] = (stSeq[e.id] || 0) + 1);
-        getJson('/api/state?event=' + encodeURIComponent(e.id) + '&lite=1').then(function(data) { if (data && data.tournament && sq > (stApplied[e.id] || 0)) { stApplied[e.id] = sq; states[e.id] = data; renderStats(); renderLog(); } }).catch(function() {});
+        getJson('/api/state?event=' + encodeURIComponent(e.id) + '&lite=1').then(function(data) { if (data && data.tournament && sq > (stApplied[e.id] || 0)) { stApplied[e.id] = sq; states[e.id] = data; renderStats(); renderLog(); renderLastUndo(); checkUndoResults(); } }).catch(function() {});
       });
       Object.keys(states).forEach(function(id) { if (!seen[id]) delete states[id]; });
       renderStats(); renderLog();
@@ -738,7 +808,7 @@ function counterClient() {
   }
   loadMembers(); setInterval(loadMembers, 30000);
   poll(); setInterval(poll, 2000);
-  setInterval(function() { renderHeader(); renderPick(); }, 1000);   // countdowns tick every second
+  setInterval(function() { renderHeader(); renderPick(); renderLastUndo(); checkUndoResults(); }, 1000);   // countdowns tick every second
 }
 
 function getRegisterHTML() {
@@ -1045,6 +1115,8 @@ module.exports = {
               if (name && !chk.isDup) { (pendingRegs[a.event] = pendingRegs[a.event] || []).push({ name: name, isReentry: chk.isReentry, ts: now }); }
             }
           }
+          // A registration's player id is chosen here so the counter can undo exactly that entry.
+          if (a.type === 'register') { delete a.playerId; if (a.name) { a.playerId = 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); if (!result.isDup) result.playerId = a.playerId; } }
           // Every action gets an id; the desk answers the ones it reports on in the event state (floorResults).
           a.actionId = 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
           result.actionId = a.actionId;

@@ -263,9 +263,10 @@ function App() {
           if(action.name){
             const existing=ev.players.find(p=>p.name===action.name&&p.status==='active');
             const isDup=!!existing;
-            if(!existing){addPlayer(action.name, false, action.country||null);SoundEngine.register();}
+            const pid=existing?null:(action.playerId||uid());
+            if(!existing){addPlayer(action.name, false, action.country||null, pid);SoundEngine.register();}
             // Add to regLog so counter sees it
-            setTournament(t=>{const entry={name:action.name,country:action.country||null,isDup,isReentry:!!t.players.find(p=>p.name===action.name&&p.status==='busted'),late:!!action.late,ts:Date.now(),tableNum:null,seatNum:null};return{...t,regLog:[entry,...(t.regLog||[])].slice(0,1000)};});
+            setTournament(t=>{const entry={name:action.name,country:action.country||null,isDup,isReentry:!!t.players.find(p=>p.name===action.name&&p.status==='busted'),late:!!action.late,ts:Date.now(),tableNum:null,seatNum:null,...(pid?{playerId:pid}:{})};return{...t,regLog:[entry,...(t.regLog||[])].slice(0,1000)};});
           } else {
             // find next unused number
             const used=new Set(ev.players.map(p=>p.name));
@@ -283,6 +284,8 @@ function App() {
             const log=t.regLog||[]; const li=log.findIndex(r=>r.name===gone.name&&!r.isDup);
             return {...t, players:t.players.filter(p=>p.id!==gone.id), regLog:li>=0?[...log.slice(0,li),...log.slice(li+1)]:log};
           });
+        } else if(action.type==='undo-registration'){
+          setTournament(t=>undoRegistration(t,action.playerId,action.actionId,Date.now()));
         } else if(action.type==='bust'||action.type==='bust-random'){
           if(action.name){
             const p=ev.players.find(pl=>pl.name===action.name&&pl.status==='active');
@@ -744,25 +747,16 @@ Starting setup — you can adjust settings before launching.`);
     return{...t,timeRemainingSeconds:Math.max(0,t.timeRemainingSeconds+s)};
   });}
 
-  function addPlayer(name, forceAuto=false, country=null){
+  function addPlayer(name, forceAuto=false, country=null, playerId=null){
     setTournament(t=>{
       const mode=t.seatingMode||'auto';
       let players=[...t.players];
       const _lb=lastBustFor(players,name);   // a re-entry avoids the table it just busted from (counted one fuller) and the seat draw is random
       const seat=(mode==='auto'||forceAuto)?findSeat(players,getTableNumbers(t),t.seatsPerTable,t.seatLocks||{},{avoidTable:_lb&&_lb.prevTableNum!=null?_lb.prevTableNum:null,random:true}):{tableNum:null,seatNum:null};
-      const p={id:uid(),name,status:'active',bustPosition:null,...seat,registeredAt:Date.now()};
+      const p={id:playerId||uid(),name,status:'active',bustPosition:null,...seat,registeredAt:Date.now()};
       if(country) p.country=country;
       players=[...players,p];
-      const totalE=(players.length+(t.inheritedEntries||0));
-      let prizePool;
-      if(t.inheritedPrizePool>0&&t.prizePerEntry===0){
-        prizePool=t.inheritedPrizePool;
-      } else {
-        const _ppeCalc=t.prizePerEntry!=null&&t.prizePerEntry>0?t.prizePerEntry:(t.prizeComponent||0)*(1-(t.adminFeePercent||0)/100);
-        const calcPrize=Math.round(totalE*_ppeCalc*100)/100;
-        prizePool=Math.max(calcPrize,t.guarantee||0);
-      }
-      const bountyPool=t.bountyAmount>0?Math.round(totalE*t.bountyAmount):0;
+      const {prizePool,bountyPool}=entryPools(t,players);
       return{...t,players,prizePool,bountyPool,activityLog:[...(t.activityLog||[]),{ts:Date.now(),type:'register',detail:`${name} registered${seat.tableNum?` → T${seat.tableNum} S${seat.seatNum}`:' (unseated)'}${_lb?(_lb.prevTableNum!=null?` (re-entry, last at T${_lb.prevTableNum})`:' (re-entry)'):''}`}]};
     });
   }
@@ -770,17 +764,7 @@ Starting setup — you can adjust settings before launching.`);
     setTournament(t=>{
       let players=[...t.players];
       names.forEach(name=>{const seat=findSeat(players,getTableNumbers(t),t.seatsPerTable,t.seatLocks||{},{avoidTable:lastBustTableFor(players,name),random:true});players.push({id:uid(),name,status:'active',bustPosition:null,...seat});});
-      const totalE=(players.length+(t.inheritedEntries||0));
-      let prizePool;
-      if(t.inheritedPrizePool>0&&t.prizePerEntry===0){
-        // Day 2: prize pool is fixed from carry-forward, doesn't grow with new entries
-        prizePool=t.inheritedPrizePool;
-      } else {
-        const _ppeCalc=t.prizePerEntry!=null&&t.prizePerEntry>0?t.prizePerEntry:(t.prizeComponent||0)*(1-(t.adminFeePercent||0)/100);
-        const calcPrize=Math.round(totalE*_ppeCalc*100)/100; // round to cents
-        prizePool=Math.max(calcPrize,t.guarantee||0);
-      }
-      const bountyPool=t.bountyAmount>0?Math.round(totalE*t.bountyAmount):0;
+      const {prizePool,bountyPool}=entryPools(t,players);
       return{...t,players,prizePool,bountyPool};
     });
   }
