@@ -422,7 +422,7 @@ function lastBustTableFor(players, name){ const b=lastBustFor(players,name); ret
 // (non-Babel) <script> tag — see getFloorHTML() in server.js.
 // opts: { closingTable, players, tableNumbers, seatsPerTable, seatLocks }
 // players must already be filtered to active/seated players by the caller.
-// returns: { ok, assignments, availableCount, neededCount }
+// returns: { ok, assignments, availableCount, neededCount, lockedCount }  (lockedCount = empty seats on the other tables locked M or L)
 function computeBreakAssignments(opts) {
   var closingTable = opts.closingTable;
   var players = opts.players || [];
@@ -439,17 +439,19 @@ function computeBreakAssignments(opts) {
   });
 
   var avail = [];
+  var lockedCount = 0;
   otherTables.forEach(function(t) {
     for (var s = 1; s <= seatsPerTable; s++) {
       var lockType = seatLocks[t + '-' + s] || 'none';
-      if (lockType === 'move' || lockType === 'all') continue;
       var occupied = players.some(function(p) { return p.tableNum === t && p.seatNum === s; });
-      if (!occupied) avail.push({ tableNum: t, seatNum: s });
+      if (occupied) continue;
+      if (lockType === 'move' || lockType === 'all') { lockedCount++; continue; }
+      avail.push({ tableNum: t, seatNum: s });
     }
   });
 
   if (avail.length < displaced.length) {
-    return { ok: false, assignments: [], availableCount: avail.length, neededCount: displaced.length };
+    return { ok: false, assignments: [], availableCount: avail.length, neededCount: displaced.length, lockedCount: lockedCount };
   }
 
   var assignments = [];
@@ -467,7 +469,15 @@ function computeBreakAssignments(opts) {
     tc[seat.tableNum] = (tc[seat.tableNum] || 0) + 1;
   });
 
-  return { ok: true, assignments: assignments, availableCount: avail.length, neededCount: displaced.length };
+  return { ok: true, assignments: assignments, availableCount: avail.length, neededCount: displaced.length, lockedCount: lockedCount };
+}
+
+// The one wording for "this table can't be broken", used by the floor and the desk. r = a failed computeBreakAssignments result.
+function breakRefusalText(closingTable, r) {
+  var n = r.neededCount, a = r.availableCount, l = r.lockedCount || 0;
+  var text = "Can't break T" + closingTable + ' \u2014 ' + n + (n === 1 ? ' player' : ' players') + ' to move, only ' + a + (a === 1 ? ' free seat' : ' free seats') + ' on the other tables';
+  if (l) text += ' (' + l + (l === 1 ? ' more seat is' : ' more seats are') + ' locked \u2014 unlock ' + (l === 1 ? 'it' : 'them') + ' or open a table)';
+  return text;
 }
 
 // Final-table consolidation: every active player, wherever currently seated, is randomly assigned
@@ -510,6 +520,41 @@ function computeFinalTableRedraw(opts) {
   return { ok: true, assignments: assignments, availableCount: seats.length, neededCount: players.length };
 }
 // ---SHARED:computeBreakAssignments:END---
+
+// Check a break's seat list against the CURRENT event, and recompute it if anything changed since it was previewed.
+// proposed = [{playerId, tableNum, seatNum}], or null to compute fresh (the 'break-table' action).
+// Returns {ok, assignments, reassigned, neededCount, availableCount, lockedCount, gone}. Pure; nothing is written here.
+function planBreak(t, closingTable, proposed) {
+  const open = getTableNumbers(t), closing = Number(closingTable), spt = t.seatsPerTable || 9, locks = t.seatLocks || {};
+  if (open.indexOf(closing) < 0) return { ok: false, gone: true, assignments: [], reassigned: false, neededCount: 0, availableCount: 0 };
+  const active = t.players.filter(p => p.status === 'active');
+  const displaced = active.filter(p => Number(p.tableNum) === closing);
+  const moving = {}; displaced.forEach(p => { moving[p.id] = true; });
+  if (proposed) {
+    const used = {}, covered = {};
+    let good = open.length > 1 && proposed.length === displaced.length;
+    proposed.forEach(a => {
+      const tn = Number(a.tableNum), sn = Number(a.seatNum), key = tn + '-' + sn;
+      if (!moving[a.playerId] || covered[a.playerId]) good = false;
+      if (tn === closing || open.indexOf(tn) < 0 || !(sn >= 1 && sn <= spt)) good = false;
+      if (locks[key] === 'move' || locks[key] === 'all' || used[key]) good = false;
+      if (active.some(p => !moving[p.id] && Number(p.tableNum) === tn && Number(p.seatNum) === sn)) good = false;
+      covered[a.playerId] = true; used[key] = true;
+    });
+    if (good) return { ok: true, reassigned: false, assignments: proposed.map(a => ({ playerId: a.playerId, tableNum: Number(a.tableNum), seatNum: Number(a.seatNum) })), neededCount: displaced.length };
+  }
+  const r = computeBreakAssignments({ closingTable: closing, players: active, tableNumbers: open, seatsPerTable: spt, seatLocks: locks });
+  if (open.length <= 1) return { ...r, ok: false, assignments: [], reassigned: false, onlyTable: true };
+  return { ...r, reassigned: !!proposed && r.ok };
+}
+// Outcome of a floor action, carried in the event state (and broadcast) so the phone that sent it can tell what happened.
+// Keeps the last 20, none older than 5 minutes. No actionId (a desk click) = t unchanged.
+function withFloorResult(t, actionId, ok, text) {
+  if (!actionId) return t;
+  const now = Date.now();
+  const kept = (t.floorResults || []).filter(r => r.actionId !== actionId && now - r.ts < 300000);
+  return { ...t, floorResults: [...kept, { actionId: actionId, ok: ok, text: text, ts: now }].slice(-20) };
+}
 
 // QR parser — boarding pass string is semicolon-delimited; name is at index 3
 function countryFlag(cc){if(!cc)return'';try{return String.fromCodePoint(...[...cc.toUpperCase()].map(c=>0x1F1E6+c.charCodeAt(0)-65));}catch(e){return cc.toUpperCase();}}

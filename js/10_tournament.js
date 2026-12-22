@@ -63,6 +63,7 @@ function buildTournamentPayload(tournament) {
         tables:[...new Set(_activePlayers.filter(p=>openSeatOf(tournament,p)).map(p=>p.tableNum))].length,
         prizePool:tournament.prizePool||0,
         unseated:_unseated,
+        floorResults:(tournament.floorResults||[]).filter(r=>Date.now()-r.ts<300000).slice(-20),
         tableMap:Object.values(_tableMap).sort((a,b)=>a.num-b.num),
         reentryOpen:_reentryOpen,
         reentryDesc:_reentryDesc,
@@ -308,12 +309,12 @@ function App() {
           else if(action.action==='minus1')adjustTime(-60);
           else if(action.action==='plus1')adjustTime(60);
         } else if(action.type==='assign-seat'){
-          if(action.playerId) assignSeat(action.playerId, action.tableNum, action.seatNum);
+          if(action.playerId) assignSeat(action.playerId, action.tableNum, action.seatNum, action.actionId);
         } else if(action.type==='bust-player'){
           if(action.playerId){ bustPlayer(action.playerId); SoundEngine.bust(); }
         } else if(action.type==='move-player'){
           if(action.playerId&&action.tableNum&&action.seatNum){
-            movePlayerSeat(action.playerId, action.tableNum, action.seatNum);
+            movePlayerSeat(action.playerId, action.tableNum, action.seatNum, action.actionId);
           }
         } else if(action.type==='open-table'){
           openTable(action.tableNum);
@@ -321,16 +322,14 @@ function App() {
           if(action.mode) setSeatingMode(action.mode);
         } else if(action.type==='close-table-confirm'){
           if(action.assignments&&action.closingTable){
-            closeTableConfirm(action.assignments, action.closingTable);
+            closeTableConfirm(action.assignments, action.closingTable, action.actionId);
           }
         } else if(action.type==='redraw-final-table'){
           if(action.destTable&&action.assignments){
-            applyFinalTableRedraw(action.destTable, action.assignments);
+            applyFinalTableRedraw(action.destTable, action.assignments, action.actionId);
           }
         } else if(action.type==='break-table'){
-          if(action.tableNum){
-            const tNumN=Number(action.tableNum);const spt=ev.seatsPerTable||9;const active=ev.players.filter(p=>p.status==='active');const displaced=active.filter(p=>p.tableNum===tNumN);if(displaced.length===0){closeTableConfirm([],tNumN);return;}const lk=ev.seatLocks||{};const tableNumbers=getTableNumbers(ev);const result=computeBreakAssignments({closingTable:tNumN,players:active,tableNumbers:tableNumbers,seatsPerTable:spt,seatLocks:lk});if(!result.ok)return;closeTableConfirm(result.assignments,tNumN);
-          }
+          if(action.tableNum) closeTableConfirm(null, action.tableNum, action.actionId);
         } else if(action.type==='set-seat-lock'){
           if(action.tableNum&&action.seatNum) setSeatLock(action.tableNum,action.seatNum,action.lockType||'none');
         }
@@ -886,7 +885,7 @@ Starting setup — you can adjust settings before launching.`);
   function removePlayer(id){
     setTournament(t=>({...t,players:t.players.filter(p=>p.id!==id)}));
   }
-  function assignSeat(id, tableNum, seatNum){
+  function assignSeat(id, tableNum, seatNum, actionId){
     setTournament(t=>{
       const open=getTableNumbers(t);
       const p=t.players.find(x=>x.id===id);
@@ -898,19 +897,21 @@ Starting setup — you can adjust settings before launching.`);
         if(tableNum&&seatNum) note=` (T${tableNum} is closed)`;
         seat=findSeat(t.players,open,t.seatsPerTable,t.seatLocks||{});
       }
-      return{...t,players:t.players.map(p=>p.id===id?{...p,...seat}:p),
-        activityLog:[...(t.activityLog||[]),{ts:Date.now(),type:'move',detail:seat.tableNum?`${p?p.name:'?'} assigned → T${seat.tableNum} S${seat.seatNum}${note}`:`${p?p.name:'?'} assigned → awaiting seat${note?note.slice(0,-1)+', no free seat)':' (no free seat)'}`}]};
+      const who=p?p.name:'?';
+      const reply=!seat.tableNum?`No free seat for ${who}`:(tableNum&&seatNum)?`${who} assigned to T${seat.tableNum} S${seat.seatNum}${note}`:`Assigned ${who} \u2192 T${seat.tableNum} S${seat.seatNum}`;
+      return withFloorResult({...t,players:t.players.map(p=>p.id===id?{...p,...seat}:p),
+        activityLog:[...(t.activityLog||[]),{ts:Date.now(),type:'move',detail:seat.tableNum?`${who} assigned → T${seat.tableNum} S${seat.seatNum}${note}`:`${who} assigned → awaiting seat${note?note.slice(0,-1)+', no free seat)':' (no free seat)'}`}]},actionId,!!seat.tableNum,reply);
     });
   }
-  function movePlayerSeat(id,tableNum,seatNum){
+  function movePlayerSeat(id,tableNum,seatNum,actionId){
     setTournament(t=>{
-      const lk=(t.seatLocks||{})[tableNum+'-'+seatNum];
-      if(lk==='move'||lk==='all') return t;
-      if(getTableNumbers(t).indexOf(Number(tableNum))<0) return t;   // never move a player onto a table that is not open
       const p=t.players.find(x=>x.id===id);
+      const lk=(t.seatLocks||{})[tableNum+'-'+seatNum];
+      if(lk==='move'||lk==='all') return withFloorResult(t,actionId,false,`Can't move ${p?p.name:'?'}: T${tableNum} S${seatNum} is locked`);
+      if(getTableNumbers(t).indexOf(Number(tableNum))<0) return withFloorResult(t,actionId,false,`Can't move ${p?p.name:'?'}: T${tableNum} is closed`);   // never move a player onto a table that is not open
       const from=p?`T${p.tableNum||'?'} S${p.seatNum||'?'}`:'?';
-      return{...t,players:t.players.map(p=>p.id===id?{...p,tableNum,seatNum}:p),
-        activityLog:[...(t.activityLog||[]),{ts:Date.now(),type:'move',detail:`${p?p.name:'?'} moved ${from} → T${tableNum} S${seatNum}`}]};
+      return withFloorResult({...t,players:t.players.map(p=>p.id===id?{...p,tableNum,seatNum}:p),
+        activityLog:[...(t.activityLog||[]),{ts:Date.now(),type:'move',detail:`${p?p.name:'?'} moved ${from} → T${tableNum} S${seatNum}`}]},actionId,true,`${p?p.name:'?'} moved to T${tableNum} S${seatNum}`);
     });
   }
   function setSeatingMode(mode){
@@ -1065,18 +1066,24 @@ Starting setup — you can adjust settings before launching.`);
     SoundEngine.register();
   }
 
-  function closeTableConfirm(assignments, closingTable){
-    logActivity('table',`Table ${closingTable} closed — ${Object.keys(assignments).length} players reassigned`);
+  // Every break (desk confirm, floor confirm, 'break-table' action) is re-checked here, inside the state update that applies it.
+  // proposed = the previewed seats, or null to compute them now. actionId = the floor action waiting for an answer.
+  function closeTableConfirm(proposed, closingTable, actionId){
+    const tNum=Number(closingTable);
     setTournament(t=>{
-      const tableNumbers=getTableNumbers(t);
-      if(tableNumbers.length<=1)return t;
-      const newTableNumbers=tableNumbers.filter(n=>n!==closingTable);
-      // Move players from closing table to their assigned seats
-      let players=[...t.players];
-      assignments.forEach(({playerId,tableNum,seatNum})=>{
-        players=players.map(p=>p.id===playerId?{...p,tableNum,seatNum}:p);
-      });
-      return{...t,tableNumbers:newTableNumbers,maxTables:newTableNumbers.length,players};
+      const plan=planBreak(t,tNum,proposed);
+      const log=detail=>({ts:Date.now(),type:'table',detail});
+      if(!plan.ok){
+        const why=plan.gone?'it is already closed':plan.onlyTable?'it is the only table':`${plan.neededCount} player${plan.neededCount!==1?'s':''}, ${plan.availableCount} free seat${plan.availableCount!==1?'s':''}`;
+        return withFloorResult({...t,activityLog:[...(t.activityLog||[]),log(`Table ${tNum} break refused: ${why}`)]},actionId,false,`Can't break T${tNum}: ${why}`);
+      }
+      const n=plan.assignments.length;
+      const newTableNumbers=getTableNumbers(t).filter(x=>x!==tNum);
+      const byId={};plan.assignments.forEach(a=>{byId[a.playerId]={tableNum:a.tableNum,seatNum:a.seatNum};});
+      const players=t.players.map(p=>byId[p.id]?{...p,...byId[p.id]}:p);
+      const lines=[...(plan.reassigned?[log(`Table ${tNum} break: seats changed since preview \u2014 reassigned`)]:[]),log(`Table ${tNum} closed \u2014 ${n} players reassigned`)];
+      const text=n?`T${tNum} broken \u2014 ${n} player${n!==1?'s':''} moved${plan.reassigned?' (seats changed since preview \u2014 check the table map)':''}`:`T${tNum} closed`;
+      return withFloorResult({...t,tableNumbers:newTableNumbers,maxTables:newTableNumbers.length,players,activityLog:[...(t.activityLog||[]),...lines]},actionId,true,text);
     });
   }
 
@@ -1098,12 +1105,12 @@ Starting setup — you can adjust settings before launching.`);
   // with the floor UI in 02_utils.js). Never recomputes the draw itself - a second random shuffle
   // would disagree with whatever was already shown in a preview (desktop's own confirm, or the floor's
   // preview screen before it dispatched this). Closes every other table down to just the destination.
-  function applyFinalTableRedraw(destTable,assignments){
+  function applyFinalTableRedraw(destTable,assignments,actionId){
     setTournament(t=>{
       const byId={};assignments.forEach(a=>{byId[a.playerId]={tableNum:a.tableNum,seatNum:a.seatNum};});
       const players=t.players.map(p=>byId[p.id]?{...p,...byId[p.id]}:p);
-      return{...t,tableNumbers:[destTable],maxTables:1,players,
-        activityLog:[...(t.activityLog||[]),{ts:Date.now(),type:'redraw-final',detail:`Final table redrawn - ${assignments.length} players seated at Table ${destTable}`}]};
+      return withFloorResult({...t,tableNumbers:[destTable],maxTables:1,players,
+        activityLog:[...(t.activityLog||[]),{ts:Date.now(),type:'redraw-final',detail:`Final table redrawn - ${assignments.length} players seated at Table ${destTable}`}]},actionId,true,`Final table: Table ${destTable}, redrawn`);
     });
   }
   // Desktop entry point: compute the draw, confirm with the TD, then apply. Destination table is the

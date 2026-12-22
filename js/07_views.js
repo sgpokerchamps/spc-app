@@ -1311,14 +1311,9 @@ function TablesView({takenElsewhere,tournament,activePlayers,onBalance,onOpen,on
   function selectTableToClose(tNum){
     const tNumN=Number(tNum);
     const displaced=(tables[tNumN]||[]);
-    // Count available seats in remaining tables
-    const otherPlayers=activePlayers.filter(p=>p.tableNum&&p.tableNum!==tNumN);
-    const otherCapacity=(maxTables-1)*(tournament.seatsPerTable||9);
-    const available=otherCapacity-otherPlayers.length;
-    if(available<displaced.length){
-      alert(`Cannot close Table ${tNumN} — only ${available} seat${available!==1?'s':''} available across other tables but ${displaced.length} player${displaced.length!==1?'s':''} need reseating.`);
-      return;
-    }
+    // Same check and wording as the floor's Break (locks included)
+    const check=computeBreakAssignments({closingTable:tNumN,players:activePlayers,tableNumbers:allTableNums,seatsPerTable:tournament.seatsPerTable||9,seatLocks:locks});
+    if(!check.ok){alert(breakRefusalText(tNumN,check)+'.');return;}
     const assignments={};
     displaced.forEach(p=>{assignments[p.id]={tableNum:'',seatNum:''};});
     setCloseMode({choosingTable:false,closingTable:tNumN,assignments,displaced});
@@ -1351,7 +1346,10 @@ function TablesView({takenElsewhere,tournament,activePlayers,onBalance,onOpen,on
       taken.add(key);
     }
     const assList=displaced.map(p=>({playerId:p.id,tableNum:assignments[p.id].tableNum,seatNum:assignments[p.id].seatNum}));
-    onCloseConfirm(assList,closingTable);
+    const plan=planBreak(tournament,closingTable,assList);
+    if(!plan.ok){alert(plan.gone?`Table ${closingTable} is already closed.`:breakRefusalText(closingTable,plan)+'.');setCloseMode(null);return;}
+    if(plan.reassigned&&!confirm('Seats changed since you picked them. Close Table '+closingTable+' with automatic seats instead?'))return;
+    onCloseConfirm(plan.assignments,closingTable);
     setCloseMode(null);
   }
 
@@ -1379,13 +1377,13 @@ function TablesView({takenElsewhere,tournament,activePlayers,onBalance,onOpen,on
     const occupied=(tables[targetTable]||[]).filter(p=>!closeMode.displaced.find(d=>d.id===p.id)).map(p=>p.seatNum);
     const taken=new Set([...alreadyAssigned,...occupied]);
     const seats=[];
-    for(let s=1;s<=(tournament.seatsPerTable||9);s++){if(!taken.has(s))seats.push(s);}
+    for(let s=1;s<=(tournament.seatsPerTable||9);s++){const lk=locks[targetTable+'-'+s];if(!taken.has(s)&&lk!=='move'&&lk!=='all')seats.push(s);}
     return seats;
   }
 
   function startBreakTable(){if(maxTables<=1){alert('Only one table.');return;}setBreakMode({stage:'pick'});}
-  function selectTableToBreak(tNum){const tNumN=Number(tNum);const displaced=(tables[tNumN]||[]).map(p=>({id:p.id,name:p.name,tableNum:p.tableNum,seatNum:p.seatNum,country:p.country||null}));if(displaced.length===0){if(confirm('Table '+tNumN+' is empty. Close it?')){onCloseConfirm([],tNumN);setBreakMode(null);}return;}const spt=tournament.seatsPerTable||9;const lk=tournament.seatLocks||{};const result=computeBreakAssignments({closingTable:tNumN,players:activePlayers,tableNumbers:allTableNums,seatsPerTable:spt,seatLocks:lk});if(!result.ok){alert('Cannot break Table '+tNumN+' — only '+result.availableCount+' seats available, '+result.neededCount+' needed.');return;}setBreakMode({stage:'preview',closingTable:tNumN,assignments:result.assignments,displaced});}
-  function confirmBreak(){if(!breakMode||breakMode.stage!=='preview')return;const assList=breakMode.assignments.map(a=>({playerId:a.playerId,tableNum:a.tableNum,seatNum:a.seatNum}));onCloseConfirm(assList,breakMode.closingTable);setBreakMode({...breakMode,stage:'done'});}
+  function selectTableToBreak(tNum){const tNumN=Number(tNum);const displaced=(tables[tNumN]||[]).map(p=>({id:p.id,name:p.name,tableNum:p.tableNum,seatNum:p.seatNum,country:p.country||null}));if(displaced.length===0){if(confirm('Table '+tNumN+' is empty. Close it?')){onCloseConfirm([],tNumN);setBreakMode(null);}return;}const spt=tournament.seatsPerTable||9;const lk=tournament.seatLocks||{};const result=computeBreakAssignments({closingTable:tNumN,players:activePlayers,tableNumbers:allTableNums,seatsPerTable:spt,seatLocks:lk});if(!result.ok){alert(breakRefusalText(tNumN,result)+'.');return;}setBreakMode({stage:'preview',closingTable:tNumN,assignments:result.assignments,displaced});}
+  function confirmBreak(){if(!breakMode||breakMode.stage!=='preview')return;const assList=breakMode.assignments.map(a=>({playerId:a.playerId,tableNum:a.tableNum,seatNum:a.seatNum}));const plan=planBreak(tournament,breakMode.closingTable,assList);if(!plan.ok){alert(plan.gone?'Table '+breakMode.closingTable+' is already closed.':breakRefusalText(breakMode.closingTable,plan)+'.');setBreakMode(null);return;}if(plan.reassigned){alert('Seats changed since this preview. Check the new seats, then confirm again.');const meta={};breakMode.displaced.concat(activePlayers).forEach(p=>{meta[p.id]=p;});setBreakMode({...breakMode,assignments:plan.assignments.map(a=>{const m=meta[a.playerId]||{};return{...a,name:m.name,country:m.country||null,fromTable:breakMode.closingTable,fromSeat:m.seatNum};})});return;}onCloseConfirm(plan.assignments,breakMode.closingTable);setBreakMode({...breakMode,stage:'done'});}
 
   return(
     <div style={{flex:1,display:'flex',flexDirection:'column',overflow:'hidden'}}>
