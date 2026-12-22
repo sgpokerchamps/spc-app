@@ -720,6 +720,30 @@ function entryPools(t, players) {
   }
   return {prizePool, bountyPool:t.bountyAmount>0?Math.round(totalE*t.bountyAmount):0};
 }
+/* ---- Taking an entry out: the ONE function behind the counter's Undo, the floor's "Undo register" and the desk's "Remove".
+   Drops that player and their registration row, and recomputes the pools. Entries and guarantee status derive from these;
+   re-entry counts come from regLog, so if the name's first entry goes, their next one stops counting as a re-entry. ---- */
+function removeEntry(t, playerId) {
+  const p=(t.players||[]).find(x=>x.id===playerId);
+  if(!p) return t;
+  const players=t.players.filter(x=>x.id!==p.id);
+  let log=t.regLog||[];
+  let li=log.findIndex(r=>r.playerId===p.id);
+  if(li<0) li=log.findIndex(r=>!r.playerId&&r.name===p.name&&!r.isDup);   // rows written before playerId existed
+  if(li>=0){
+    const gone=log[li];
+    log=[...log.slice(0,li),...log.slice(li+1)];
+    if(!gone.isReentry&&!gone.isDup&&players.some(x=>x.name===p.name)){
+      for(let i=log.length-1;i>=0;i--){ if(log[i].name===p.name&&log[i].isReentry&&!log[i].isDup){ log=log.map((r,j)=>j===i?{...r,isReentry:false}:r); break; } }
+    }
+  }
+  return {...t, players, regLog:log, ...entryPools(t,players)};
+}
+function undoneLine(t, p, where) {
+  const nm=(typeof EVENT_CONFIGS!=='undefined'&&EVENT_CONFIGS[t.eventType]&&EVENT_CONFIGS[t.eventType].short)||t.name||'event';
+  const seat=p.tableNum?'T'+p.tableNum+' S'+p.seatNum:'unseated';
+  return 'Registration undone at '+where+': '+p.name+' ('+nm+', '+seat+') \u2014 refund S$'+(t.buyin||0).toLocaleString('en-US');
+}
 /* ---- Counter "Undo": removes exactly one registration, by player id, within UNDO_REG_MS of it. Never "the newest player". ---- */
 const UNDO_REG_MS = 15*60*1000;
 function undoRegistration(t, playerId, actionId, now) {
@@ -728,15 +752,9 @@ function undoRegistration(t, playerId, actionId, now) {
   if(!p) return refuse("Can't undo \u2014 that registration is no longer in the event.");
   if(p.status!=='active') return refuse("Can't undo \u2014 "+p.name+" has already busted");
   if(p.inherited || now-(p.registeredAt||0)>UNDO_REG_MS) return refuse("Can't undo "+p.name+" \u2014 registered more than 15 minutes ago. Ask the desk.");
-  const log=t.regLog||[];
-  let li=log.findIndex(r=>r.playerId===p.id);
-  if(li<0) li=log.findIndex(r=>!r.playerId&&r.name===p.name&&!r.isDup);
-  const players=t.players.filter(x=>x.id!==p.id);
-  const nm=(typeof EVENT_CONFIGS!=='undefined'&&EVENT_CONFIGS[t.eventType]&&EVENT_CONFIGS[t.eventType].short)||t.name||'event';
-  const where=p.tableNum?'T'+p.tableNum+' S'+p.seatNum:'unseated';
-  const detail='Registration undone at counter: '+p.name+' ('+nm+', '+where+') \u2014 refund S$'+(t.buyin||0).toLocaleString('en-US');
-  return withFloorResult({...t, players, regLog:li>=0?[...log.slice(0,li),...log.slice(li+1)]:log, ...entryPools(t,players),
-    activityLog:[...(t.activityLog||[]),{ts:now,type:'register',detail}]}, actionId, true, p.name+' undone \u2014 refund S$'+(t.buyin||0).toLocaleString('en-US'));
+  const line=undoneLine(t,p,'counter');
+  const next=removeEntry(t,p.id);
+  return withFloorResult({...next, activityLog:[...(next.activityLog||[]),{ts:now,type:'register',detail:line}]}, actionId, true, p.name+' undone \u2014 refund S$'+(t.buyin||0).toLocaleString('en-US'));
 }
 
 // QR parser — boarding pass string is semicolon-delimited; name is at index 3

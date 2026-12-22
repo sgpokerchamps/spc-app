@@ -280,9 +280,8 @@ function App() {
             const active=[...t.players].filter(p=>p.status==='active').sort((a,b)=>(b.registeredAt||0)-(a.registeredAt||0));
             if(active.length===0)return t;
             const gone=active[0];
-            // also drop that registration's log row (newest non-duplicate entry for the name), so no "Unassigned" ghost is left
-            const log=t.regLog||[]; const li=log.findIndex(r=>r.name===gone.name&&!r.isDup);
-            return {...t, players:t.players.filter(p=>p.id!==gone.id), regLog:li>=0?[...log.slice(0,li),...log.slice(li+1)]:log};
+            const next=removeEntry(t,gone.id);
+            return {...next, activityLog:[...(next.activityLog||[]),{ts:Date.now(),type:'register',detail:undoneLine(t,gone,'floor')}]};
           });
         } else if(action.type==='undo-registration'){
           setTournament(t=>undoRegistration(t,action.playerId,action.actionId,Date.now()));
@@ -876,7 +875,7 @@ Starting setup — you can adjust settings before launching.`);
     });
   }
   function removePlayer(id){
-    setTournament(t=>({...t,players:t.players.filter(p=>p.id!==id)}));
+    setTournament(t=>removeEntry(t,id));
   }
   // A chosen seat (assign, move, swap) is checked at the moment it is written (seatProblem, same check as breaks).
   // A refusal changes nothing, is logged, and goes back to the floor phone that asked.
