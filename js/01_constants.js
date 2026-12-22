@@ -13,9 +13,9 @@ const CURRENT_SPC_SERIES = "SPC XXIII";
 
 const EVENT_CONFIGS = {
   me_1a: { name:'Main Event — Flight 1A', short:'ME 1A', group:'Main Event', subtitle:'Flight 1A', isMainEvent:true,  bgDeep:'#4a2c08', buyin:600, prizeComponent:530, adminFeePercent:4, itmPercent:13, guarantee:100000, stack:25000, color:'#c8973a', suit:'♠', levelMins:40, reentryUntilLevel:8, maxReentries:Infinity, lateRegLevel:8 },
-  me_1b: { name:'Main Event — Flight 1B', short:'ME 1B', group:'Main Event', subtitle:'Flight 1B', isMainEvent:true,  bgDeep:'#4a2c08', buyin:600, prizeComponent:530, adminFeePercent:4, itmPercent:13, guarantee:100000, stack:25000, color:'#c8973a', suit:'♠', levelMins:30, reentryUntilLevel:6, maxReentries:1, lateRegLevel:6 },
-  me_1c: { name:'Main Event — Flight 1C', short:'ME 1C', group:'Main Event', subtitle:'Flight 1C', isMainEvent:true,  bgDeep:'#4a2c08', buyin:600, prizeComponent:530, adminFeePercent:4, itmPercent:13, guarantee:100000, stack:25000, color:'#c8973a', suit:'♠', levelMins:25, reentryUntilLevel:8, maxReentries:Infinity, lateRegLevel:8 },
-  me_1d: { name:'Main Event — Flight 1D', short:'ME 1D', group:'Main Event', subtitle:'Flight 1D', isMainEvent:true,  bgDeep:'#4a2c08', buyin:600, prizeComponent:530, adminFeePercent:4, itmPercent:13, guarantee:100000, stack:25000, color:'#c8973a', suit:'♠', levelMins:10, reentryUntilLevel:6, maxReentries:Infinity, lateRegLevel:6 },
+  me_1b: { name:'Main Event — Flight 1B', short:'ME 1B', group:'Main Event', subtitle:'Flight 1B', isMainEvent:true,  bgDeep:'#4a2008', buyin:600, prizeComponent:530, adminFeePercent:4, itmPercent:13, guarantee:100000, stack:25000, color:'#e07b39', suit:'♠', levelMins:30, reentryUntilLevel:6, maxReentries:1, lateRegLevel:6 },
+  me_1c: { name:'Main Event — Flight 1C', short:'ME 1C', group:'Main Event', subtitle:'Flight 1C', isMainEvent:true,  bgDeep:'#063a36', buyin:600, prizeComponent:530, adminFeePercent:4, itmPercent:13, guarantee:100000, stack:25000, color:'#2bb5a8', suit:'♠', levelMins:25, reentryUntilLevel:8, maxReentries:Infinity, lateRegLevel:8 },
+  me_1d: { name:'Main Event — Flight 1D', short:'ME 1D', group:'Main Event', subtitle:'Flight 1D', isMainEvent:true,  bgDeep:'#2c333d', buyin:600, prizeComponent:530, adminFeePercent:4, itmPercent:13, guarantee:100000, stack:25000, color:'#b9c2cf', suit:'♠', levelMins:10, reentryUntilLevel:6, maxReentries:Infinity, lateRegLevel:6 },
   me_d2: { name:'Main Event — Day 2',     short:'ME D2', group:'Main Event', subtitle:'Day 2',     isMainEvent:true,  bgDeep:'#4a2c08', buyin:600, prizeComponent:530,   adminFeePercent:4, itmPercent:13, guarantee:100000, stack:0,     color:'#c8973a', suit:'♠', levelMins:30, reentryUntilLevel:0, maxReentries:0, lateRegLevel:null, noEntries:true },
   miniRoller:    { name:'Mini Roller',    short:'Mini Roller',    group:'Mini Roller',    subtitle:'',         isMainEvent:false, bgDeep:'#0a3018', buyin:1000, prizeComponent:883, adminFeePercent:4, itmPercent:15, guarantee:30000,  stack:30000, color:'#3dba6f', suit:'♥', levelMins:40, lateRegLevel:8 },
   mysteryBounty: { name:'Mystery Bounty', short:'Mystery Bounty', group:'Mystery Bounty', subtitle:'',         isMainEvent:false, bgDeep:'#2a1c4a', buyin:400,  prizeComponent:350, adminFeePercent:4, itmPercent:15, guarantee:0,      stack:15000, color:'#9b7bce', suit:'◆', levelMins:20, bountyAmount:90, lateRegLevel:8 },
@@ -25,9 +25,9 @@ const EVENT_CONFIGS = {
 
 const EVENT_THEMES = {
   me_1a:        { accent:'#c8973a', sidebarBg:'#0f0c04', activeBg:'#2a1c06', activeNav:'#2a1c06' },
-  me_1b:        { accent:'#c8973a', sidebarBg:'#0f0c04', activeBg:'#2a1c06', activeNav:'#2a1c06' },
-  me_1c:        { accent:'#c8973a', sidebarBg:'#0f0c04', activeBg:'#2a1c06', activeNav:'#2a1c06' },
-  me_1d:        { accent:'#c8973a', sidebarBg:'#0f0c04', activeBg:'#2a1c06', activeNav:'#2a1c06' },
+  me_1b:        { accent:'#e07b39', sidebarBg:'#120a04', activeBg:'#321606', activeNav:'#321606' },
+  me_1c:        { accent:'#2bb5a8', sidebarBg:'#04100f', activeBg:'#0a2a27', activeNav:'#0a2a27' },
+  me_1d:        { accent:'#b9c2cf', sidebarBg:'#0b0d10', activeBg:'#20252c', activeNav:'#20252c' },
   me_d2:        { accent:'#c8973a', sidebarBg:'#0f0c04', activeBg:'#2a1c06', activeNav:'#2a1c06' },
   miniRoller:   { accent:'#3dba6f', sidebarBg:'#04120a', activeBg:'#0b2014', activeNav:'#112016' },
   mysteryBounty:{ accent:'#9b7bce', sidebarBg:'#0c0814', activeBg:'#221a32', activeNav:'#1e1430' },

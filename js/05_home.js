@@ -128,8 +128,8 @@ function HomeScreen({onSelect,savedIndex,onResume,onDelete,onExportSave,onExport
         <div className="home-section">Main Event</div>
         <div className="event-grid" style={{marginBottom:12}}>
           {flights.slice(0,3).map(f=>(
-            <div key={f.key} className="event-card" style={{'--ac':'#c8973a'}} onClick={()=>onSelect(f.key)}>
-              <span className="ev-suit" style={{color:'#c8973a'}}>♠</span>
+            <div key={f.key} className="event-card" style={{'--ac':EVENT_CONFIGS[f.key].color}} onClick={()=>onSelect(f.key)}>
+              <span className="ev-suit" style={{color:EVENT_CONFIGS[f.key].color}}>♠</span>
               <div className="ev-name">{f.label}</div>
               <div className="ev-sub">{f.mins} · Levels 1–12</div>
               <div className="ev-meta">Buy-in <strong>S$600</strong> · Stack <strong>25,000</strong></div>
@@ -137,8 +137,8 @@ function HomeScreen({onSelect,savedIndex,onResume,onDelete,onExportSave,onExport
           ))}
         </div>
         <div style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:12,marginBottom:28}}>
-          <div className="event-card" style={{'--ac':'#c8973a'}} onClick={()=>onSelect('me_1d')}>
-            <span className="ev-suit" style={{color:'#c8973a'}}>♠</span>
+          <div className="event-card" style={{'--ac':EVENT_CONFIGS.me_1d.color}} onClick={()=>onSelect('me_1d')}>
+            <span className="ev-suit" style={{color:EVENT_CONFIGS.me_1d.color}}>♠</span>
             <div className="ev-name">Flight 1D</div>
             <div className="ev-sub">10 min · Levels 1–12</div>
             <div className="ev-meta">Buy-in <strong>S$600</strong> · Stack <strong>25,000</strong></div>
