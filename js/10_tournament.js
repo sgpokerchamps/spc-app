@@ -885,33 +885,52 @@ Starting setup — you can adjust settings before launching.`);
   function removePlayer(id){
     setTournament(t=>({...t,players:t.players.filter(p=>p.id!==id)}));
   }
+  // A chosen seat (assign, move, swap) is checked at the moment it is written (seatProblem, same check as breaks).
+  // A refusal changes nothing, is logged, and goes back to the floor phone that asked.
+  function refuseSeat(t,actionId,who,verb,reason){
+    return withFloorResult({...t,activityLog:[...(t.activityLog||[]),{ts:Date.now(),type:'move',detail:`${who} ${verb} refused: ${reason.split(' \u2014 ')[0]}`}]},actionId,false,reason);
+  }
   function assignSeat(id, tableNum, seatNum, actionId){
     setTournament(t=>{
-      const open=getTableNumbers(t);
       const p=t.players.find(x=>x.id===id);
-      let seat,note='';
-      if(tableNum&&seatNum&&open.indexOf(Number(tableNum))>=0){
+      const who=p?p.name:'?';
+      const chosen=!!(tableNum&&seatNum);
+      if(!p||p.status!=='active') return refuseSeat(t,actionId,who,'assign',`${who} is no longer in play \u2014 refresh and try again`);
+      let seat;
+      if(chosen){
+        const problem=seatProblem(t,tableNum,seatNum,{[id]:true});
+        if(problem) return refuseSeat(t,actionId,who,'assign',seatRefusalText(problem,tableNum,seatNum));
         seat={tableNum:Number(tableNum),seatNum:Number(seatNum)};
       }else{
-        // no table given, or the table asked for is not open (a stale floor page): pick the best free seat, else stay awaiting
-        if(tableNum&&seatNum) note=` (T${tableNum} is closed)`;
-        seat=findSeat(t.players,open,t.seatsPerTable,t.seatLocks||{});
+        seat=findSeat(t.players,getTableNumbers(t),t.seatsPerTable,t.seatLocks||{});
       }
-      const who=p?p.name:'?';
-      const reply=!seat.tableNum?`No free seat for ${who}`:(tableNum&&seatNum)?`${who} assigned to T${seat.tableNum} S${seat.seatNum}${note}`:`Assigned ${who} \u2192 T${seat.tableNum} S${seat.seatNum}`;
+      const reply=!seat.tableNum?`No free seat for ${who}`:chosen?`${who} assigned to T${seat.tableNum} S${seat.seatNum}`:`Assigned ${who} \u2192 T${seat.tableNum} S${seat.seatNum}`;
       return withFloorResult({...t,players:t.players.map(p=>p.id===id?{...p,...seat}:p),
-        activityLog:[...(t.activityLog||[]),{ts:Date.now(),type:'move',detail:seat.tableNum?`${who} assigned → T${seat.tableNum} S${seat.seatNum}${note}`:`${who} assigned → awaiting seat${note?note.slice(0,-1)+', no free seat)':' (no free seat)'}`}]},actionId,!!seat.tableNum,reply);
+        activityLog:[...(t.activityLog||[]),{ts:Date.now(),type:'move',detail:seat.tableNum?`${who} assigned → T${seat.tableNum} S${seat.seatNum}`:`${who} assigned → awaiting seat (no free seat)`}]},actionId,!!seat.tableNum,reply);
     });
   }
   function movePlayerSeat(id,tableNum,seatNum,actionId){
     setTournament(t=>{
       const p=t.players.find(x=>x.id===id);
-      const lk=(t.seatLocks||{})[tableNum+'-'+seatNum];
-      if(lk==='move'||lk==='all') return withFloorResult(t,actionId,false,`Can't move ${p?p.name:'?'}: T${tableNum} S${seatNum} is locked`);
-      if(getTableNumbers(t).indexOf(Number(tableNum))<0) return withFloorResult(t,actionId,false,`Can't move ${p?p.name:'?'}: T${tableNum} is closed`);   // never move a player onto a table that is not open
-      const from=p?`T${p.tableNum||'?'} S${p.seatNum||'?'}`:'?';
-      return withFloorResult({...t,players:t.players.map(p=>p.id===id?{...p,tableNum,seatNum}:p),
-        activityLog:[...(t.activityLog||[]),{ts:Date.now(),type:'move',detail:`${p?p.name:'?'} moved ${from} → T${tableNum} S${seatNum}`}]},actionId,true,`${p?p.name:'?'} moved to T${tableNum} S${seatNum}`);
+      const who=p?p.name:'?';
+      if(!p||p.status!=='active') return refuseSeat(t,actionId,who,'move',`${who} is no longer in play \u2014 refresh and try again`);
+      const problem=seatProblem(t,tableNum,seatNum,{[id]:true});
+      if(problem) return refuseSeat(t,actionId,who,'move',seatRefusalText(problem,tableNum,seatNum));
+      const from=`T${p.tableNum||'?'} S${p.seatNum||'?'}`;
+      return withFloorResult({...t,players:t.players.map(p=>p.id===id?{...p,tableNum:Number(tableNum),seatNum:Number(seatNum)}:p),
+        activityLog:[...(t.activityLog||[]),{ts:Date.now(),type:'move',detail:`${who} moved ${from} → T${tableNum} S${seatNum}`}]},actionId,true,`${who} moved to T${tableNum} S${seatNum}`);
+    });
+  }
+  // Desk only: two players trade seats in ONE update (two separate moves would each land on an occupied seat).
+  function swapPlayerSeats(idA,idB){
+    setTournament(t=>{
+      const a=t.players.find(x=>x.id===idA), b=t.players.find(x=>x.id===idB);
+      if(!a||!b||a.status!=='active'||b.status!=='active') return t;
+      const moving={[idA]:true,[idB]:true};
+      const problem=seatProblem(t,b.tableNum,b.seatNum,moving)||seatProblem(t,a.tableNum,a.seatNum,moving);
+      if(problem) return refuseSeat(t,undefined,`${a.name} / ${b.name}`,'swap','a seat is locked or closed');
+      return{...t,players:t.players.map(p=>p.id===idA?{...p,tableNum:b.tableNum,seatNum:b.seatNum}:p.id===idB?{...p,tableNum:a.tableNum,seatNum:a.seatNum}:p),
+        activityLog:[...(t.activityLog||[]),{ts:Date.now(),type:'move',detail:`${a.name} (T${a.tableNum} S${a.seatNum}) and ${b.name} (T${b.tableNum} S${b.seatNum}) swapped seats`}]};
     });
   }
   function setSeatingMode(mode){
@@ -1102,15 +1121,21 @@ Starting setup — you can adjust settings before launching.`);
     });
   }
   // Applies an already-computed final-table redraw (assignments from computeFinalTableRedraw, shared
-  // with the floor UI in 02_utils.js). Never recomputes the draw itself - a second random shuffle
-  // would disagree with whatever was already shown in a preview (desktop's own confirm, or the floor's
-  // preview screen before it dispatched this). Closes every other table down to just the destination.
+  // with the floor UI in 02_utils.js). The previewed seats are used as they are unless the event changed
+  // since (planRedraw): then it is redrawn on the current state, or refused if it no longer fits.
+  // Closes every other table down to just the destination.
   function applyFinalTableRedraw(destTable,assignments,actionId){
     setTournament(t=>{
-      const byId={};assignments.forEach(a=>{byId[a.playerId]={tableNum:a.tableNum,seatNum:a.seatNum};});
+      const plan=planRedraw(t,destTable,assignments);
+      const log=detail=>({ts:Date.now(),type:'redraw-final',detail});
+      if(!plan.ok){
+        const why=plan.gone?`T${destTable} is closed`:`${plan.neededCount} players, ${plan.availableCount} open seats`;
+        return withFloorResult({...t,activityLog:[...(t.activityLog||[]),log(`Final table redraw to Table ${destTable} refused: ${why}`)]},actionId,false,`Can't redraw to T${destTable}: ${why}`);
+      }
+      const byId={};plan.assignments.forEach(a=>{byId[a.playerId]={tableNum:a.tableNum,seatNum:a.seatNum};});
       const players=t.players.map(p=>byId[p.id]?{...p,...byId[p.id]}:p);
-      return withFloorResult({...t,tableNumbers:[destTable],maxTables:1,players,
-        activityLog:[...(t.activityLog||[]),{ts:Date.now(),type:'redraw-final',detail:`Final table redrawn - ${assignments.length} players seated at Table ${destTable}`}]},actionId,true,`Final table: Table ${destTable}, redrawn`);
+      const lines=[...(plan.reassigned?[log('Final table redraw: seats changed since preview \u2014 redrawn')]:[]),log(`Final table redrawn - ${plan.assignments.length} players seated at Table ${destTable}`)];
+      return withFloorResult({...t,tableNumbers:[Number(destTable)],maxTables:1,players,activityLog:[...(t.activityLog||[]),...lines]},actionId,true,`Final table: Table ${destTable}, redrawn${plan.reassigned?' (seats changed since preview \u2014 check the table map)':''}`);
     });
   }
   // Desktop entry point: compute the draw, confirm with the TD, then apply. Destination table is the
@@ -1183,7 +1208,7 @@ Starting setup — you can adjust settings before launching.`);
             {subview==='register'&&<RegisterView tournament={tournament} onRegister={addPlayer} onSetMode={setSeatingMode} onAssignSeat={assignSeat} serverInfo={serverInfo} onRegAction={(type,val)=>regAction(tournament.id,type,val)}/>}
             {subview==='clock'&&<ClockView tournament={tournament} cur={cur} nxt={nxt} activePlayers={activePlayers} bustedPlayers={bustedPlayers} tablesInUse={tablesInUse} secs={secs} clockCls={clockCls} onToggle={toggleClock} onPrev={prevLevel} onNext={nextLevel} onAdjust={adjustTime} totalEntries={tournament.players.length} onUpdateBlinds={updateCurrentBlinds} onRegisterRandom={()=>{const reg=new Set(tournament.players.map(p=>p.name));for(let i=1;i<=700;i++){const n=String(i).padStart(3,'0');if(!reg.has(n)){addPlayer(n);break;}}}} onBustRandom={()=>{const a=tournament.players.filter(p=>p.status==='active');if(a.length)bustPlayer(a[Math.floor(Math.random()*a.length)].id);}}/>}
             {subview==='players'&&<PlayersView tournament={tournament} activePlayers={activePlayers} bustedPlayers={bustedPlayers} onAdd={addPlayer} onAddMany={addPlayers} onBust={bustPlayer} onBustMany={bustManyPlayers} onUndoBust={undoBust} onSwapBust={swapBust} onRemovePhantomBust={removePhantomBust} onRename={updatePlayerName} onRemove={removePlayer} modal={modal} setModal={setModal}/>}
-            {subview==='tables'&&<TablesView takenElsewhere={tablesElsewhere(live,focusedId)} tournament={tournament} activePlayers={activePlayers} onBalance={balanceTables} onOpen={openTable} onCloseConfirm={closeTableConfirm} onMove={movePlayerSeat} onRemove={removePlayer} onLock={setSeatLock} onRedraw={redrawSeats} onRedrawFinal={redrawFinalTable} onUpdateChipCount={updateChipCount} onExportSeating={exportSeating}/>}
+            {subview==='tables'&&<TablesView takenElsewhere={tablesElsewhere(live,focusedId)} tournament={tournament} activePlayers={activePlayers} onBalance={balanceTables} onOpen={openTable} onCloseConfirm={closeTableConfirm} onMove={movePlayerSeat} onSwap={swapPlayerSeats} onRemove={removePlayer} onLock={setSeatLock} onRedraw={redrawSeats} onRedrawFinal={redrawFinalTable} onUpdateChipCount={updateChipCount} onExportSeating={exportSeating}/>}
             {subview==='log'&&<LogView activityLog={tournament.activityLog||[]}/>}
             {subview==='blinds'&&<BlindEditView tournament={tournament} onSetChips={setChipsInPlay} onOp={structureOpLive}/>}
             {subview==='payouts'&&isSatellite(tournament)&&<SatellitePayoutsView tournament={tournament} onUpdate={updatePayoutSettings} onPublish={publishPayouts} onUnpublish={unpublishPayouts}/>}

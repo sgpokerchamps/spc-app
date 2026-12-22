@@ -69,7 +69,7 @@ function RegisterView({tournament, onRegister, onSetMode, onAssignSeat, serverIn
     if(!tNum)return[];
     const occupied=new Set(tournament.players.filter(p=>p.status==='active'&&p.tableNum===Number(tNum)).map(p=>p.seatNum));
     const seats=[];
-    for(let s=1;s<=spt;s++){const lk=(tournament.seatLocks||{})[tNum+'-'+s];if(!occupied.has(s)&&lk!=='reg'&&lk!=='all')seats.push(s);}
+    for(let s=1;s<=spt;s++){const lk=(tournament.seatLocks||{})[tNum+'-'+s];if(!occupied.has(s)&&lk!=='reg'&&lk!=='move'&&lk!=='all')seats.push(s);}
     return seats;
   }
   function confirmAssign(){
@@ -1282,7 +1282,7 @@ function PlayersView({tournament,activePlayers,bustedPlayers,onAdd,onAddMany,onB
     </div>
   );
 }
-function TablesView({takenElsewhere,tournament,activePlayers,onBalance,onOpen,onCloseConfirm,onMove,onRemove,onLock,onRedraw,onRedrawFinal,onUpdateChipCount,onExportSeating}) {
+function TablesView({takenElsewhere,tournament,activePlayers,onBalance,onOpen,onCloseConfirm,onMove,onSwap,onRemove,onLock,onRedraw,onRedrawFinal,onUpdateChipCount,onExportSeating}) {
   const [selectedPlayer,setSelectedPlayer] = useState(null);
   const [closeMode,setCloseMode] = useState(null);
   const [breakMode,setBreakMode] = useState(null); // {closingTable, assignments:{id:{tableNum,seatNum}}}
@@ -1358,7 +1358,7 @@ function TablesView({takenElsewhere,tournament,activePlayers,onBalance,onOpen,on
     if(closeMode)return;
     if(!selectedPlayer){setSelectedPlayer({id:p.id,name:p.name,tableNum:p.tableNum,seatNum:p.seatNum});}
     else if(selectedPlayer.id===p.id){setSelectedPlayer(null);}
-    else{onMove(selectedPlayer.id,p.tableNum,p.seatNum);onMove(p.id,selectedPlayer.tableNum,selectedPlayer.seatNum);setSelectedPlayer(null);}
+    else{onSwap(selectedPlayer.id,p.id);setSelectedPlayer(null);}
   }
   function handleEmptySeatClick(tNum,seat){
     if(!selectedPlayer)return;

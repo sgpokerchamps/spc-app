@@ -521,6 +521,38 @@ function computeFinalTableRedraw(opts) {
 }
 // ---SHARED:computeBreakAssignments:END---
 
+// The one apply-time seat check, used by breaks, final-table redraws, assigns, moves and swaps. Returns '' if the
+// seat can be taken right now, else 'closed' | 'noseat' | 'locked' (M or L) | 'taken'.
+// movingIds = players leaving their seats in the same action (object keyed by id); used = seats already given out by it.
+function seatProblem(t, tableNum, seatNum, movingIds, used) {
+  const tn = Number(tableNum), sn = Number(seatNum), key = tn + '-' + sn, lk = (t.seatLocks || {})[key];
+  if (getTableNumbers(t).indexOf(tn) < 0) return 'closed';
+  if (!(sn >= 1 && sn <= (t.seatsPerTable || 9))) return 'noseat';
+  if (lk === 'move' || lk === 'all') return 'locked';
+  if ((used && used[key]) || t.players.some(p => p.status === 'active' && !(movingIds && movingIds[p.id]) && Number(p.tableNum) === tn && Number(p.seatNum) === sn)) return 'taken';
+  return '';
+}
+function seatRefusalText(problem, tableNum, seatNum) {
+  const what = problem === 'closed' ? 'T' + tableNum + ' is closed' : 'T' + tableNum + ' S' + seatNum + (problem === 'locked' ? ' is locked' : problem === 'taken' ? ' is taken' : ' does not exist');
+  return what + ' \u2014 refresh and try again';
+}
+// A previewed final-table redraw, checked against the CURRENT event and redrawn if it no longer fits.
+// Returns {ok, assignments, reassigned, gone, neededCount, availableCount}. Pure.
+function planRedraw(t, destTable, proposed) {
+  const dest = Number(destTable);
+  if (getTableNumbers(t).indexOf(dest) < 0) return { ok: false, gone: true, assignments: [], reassigned: false };
+  const active = t.players.filter(p => p.status === 'active');
+  const moving = {}; active.forEach(p => { moving[p.id] = true; });
+  const used = {}, covered = {};
+  let good = proposed.length === active.length;
+  proposed.forEach(a => {
+    if (!moving[a.playerId] || covered[a.playerId] || Number(a.tableNum) !== dest || seatProblem(t, a.tableNum, a.seatNum, moving, used)) good = false;
+    covered[a.playerId] = true; used[Number(a.tableNum) + '-' + Number(a.seatNum)] = true;
+  });
+  if (good) return { ok: true, reassigned: false, assignments: proposed.map(a => ({ playerId: a.playerId, tableNum: dest, seatNum: Number(a.seatNum) })), neededCount: active.length };
+  const r = computeFinalTableRedraw({ players: active, destTable: dest, seatsPerTable: t.seatsPerTable || 9, seatLocks: t.seatLocks || {} });
+  return { ...r, reassigned: r.ok };
+}
 // Check a break's seat list against the CURRENT event, and recompute it if anything changed since it was previewed.
 // proposed = [{playerId, tableNum, seatNum}], or null to compute fresh (the 'break-table' action).
 // Returns {ok, assignments, reassigned, neededCount, availableCount, lockedCount, gone}. Pure; nothing is written here.
@@ -534,12 +566,8 @@ function planBreak(t, closingTable, proposed) {
     const used = {}, covered = {};
     let good = open.length > 1 && proposed.length === displaced.length;
     proposed.forEach(a => {
-      const tn = Number(a.tableNum), sn = Number(a.seatNum), key = tn + '-' + sn;
-      if (!moving[a.playerId] || covered[a.playerId]) good = false;
-      if (tn === closing || open.indexOf(tn) < 0 || !(sn >= 1 && sn <= spt)) good = false;
-      if (locks[key] === 'move' || locks[key] === 'all' || used[key]) good = false;
-      if (active.some(p => !moving[p.id] && Number(p.tableNum) === tn && Number(p.seatNum) === sn)) good = false;
-      covered[a.playerId] = true; used[key] = true;
+      if (!moving[a.playerId] || covered[a.playerId] || Number(a.tableNum) === closing || seatProblem(t, a.tableNum, a.seatNum, moving, used)) good = false;
+      covered[a.playerId] = true; used[Number(a.tableNum) + '-' + Number(a.seatNum)] = true;
     });
     if (good) return { ok: true, reassigned: false, assignments: proposed.map(a => ({ playerId: a.playerId, tableNum: Number(a.tableNum), seatNum: Number(a.seatNum) })), neededCount: displaced.length };
   }
