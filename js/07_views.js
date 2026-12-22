@@ -1425,7 +1425,7 @@ function TablesView({takenElsewhere,tournament,activePlayers,onBalance,onOpen,on
             </div>
           )}
           <button className="btn-sec" onClick={onBalance}>Auto-balance</button>
-          {isMultiDay&&!closeMode&&<button className="btn-sec" style={{borderColor:'#5a8ac8',color:'#5a8ac8'}} onClick={()=>{if(confirm('Randomly redraw ALL player seats? This cannot be undone.'))onRedraw();}}>⇄ Redraw seats</button>}
+          {isMultiDay&&!closeMode&&<button className="btn-sec" style={{borderColor:'#5a8ac8',color:'#5a8ac8'}} onClick={()=>{const plan=planRedrawSeats(tournament);if(confirm('Randomly redraw ALL player seats? This cannot be undone.'+(plan.held?'\nHeld players ('+plan.held+') stay awaiting.':'')+(plan.unplaced?'\nNot enough open seats: '+plan.unplaced+' will be left awaiting.':'')))onRedraw();}}>⇄ Redraw seats</button>}
           {!closeMode&&onRedrawFinal&&<button className="btn-sec" style={{borderColor:'#c8973a',color:'#c8973a'}} onClick={onRedrawFinal} title="Consolidate everyone still playing onto a single random-drawn final table.">🏆 Redraw final table</button>}
           {!closeMode&&<button className="btn-sec" style={{borderColor:chipMode?'#3dba6f':'#2a5a32',color:chipMode?'#3dba6f':'#527a5c',background:chipMode?'#0d1a0f':'transparent'}} onClick={()=>setChipMode(!chipMode)}>📊 Chip counts</button>}
           {!closeMode&&<button className="btn-sec" style={{borderColor:'#2a5a32',color:'#527a5c'}} onClick={onExportSeating}>↓ Export seating</button>}

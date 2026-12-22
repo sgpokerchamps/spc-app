@@ -259,6 +259,24 @@ function planSeatAll(t, rng) {
   });
   return { seats: seats, seated: seated, left: left };
 }
+// "Redraw seats": everyone active except held players is shuffled over the open tables' seats; a seat locked
+// move/all is never used. Returns {seats:{id:{tableNum,seatNum}}, held, unplaced}; unplaced players get null. Pure apart from rng.
+function planRedrawSeats(t, rng) {
+  const spt = t.seatsPerTable || 9, locks = t.seatLocks || {}, random = rng || Math.random;
+  const active = t.players.filter(p => p.status === 'active');
+  const moving = active.filter(p => !p.held);
+  const open = [];
+  getTableNumbers(t).forEach(tableNum => {
+    for (let seatNum = 1; seatNum <= spt; seatNum++) {
+      const lk = locks[tableNum + '-' + seatNum];
+      if (lk !== 'move' && lk !== 'all') open.push({ tableNum: tableNum, seatNum: seatNum });
+    }
+  });
+  for (let i = open.length - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); const tmp = open[i]; open[i] = open[j]; open[j] = tmp; }
+  const seats = {};
+  moving.forEach((p, i) => { seats[p.id] = open[i] || { tableNum: null, seatNum: null }; });
+  return { seats: seats, held: active.length - moving.length, unplaced: Math.max(0, moving.length - open.length) };
+}
 /* ---- Day 2 inheritance (multi-parent). Flights are independent; Day 2 combines the ticked ones. ---- */
 function normName(n){ return String(n||'').normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase(); }
 function nameTokenKey(n){ return normName(n).split(' ').sort().join(' '); }

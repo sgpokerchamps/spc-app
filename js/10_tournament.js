@@ -1151,16 +1151,8 @@ Starting setup — you can adjust settings before launching.`);
 
   function redrawSeats(){
     setTournament(t=>{
-      const active=t.players.filter(p=>p.status==='active');
-      const sp=t.seatsPerTable||9;
-      // Build all available seat positions
-      const seats=[];
-      getTableNumbers(t).forEach(tNum=>{ for(let s=1;s<=sp;s++) seats.push({tableNum:tNum,seatNum:s}); });
-      // Fisher-Yates shuffle
-      for(let i=seats.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[seats[i],seats[j]]=[seats[j],seats[i]];}
-      const reassigned=active.map((p,i)=>({...p,...(seats[i]||{tableNum:null,seatNum:null})}));
-      const ids=new Set(reassigned.map(p=>p.id));
-      return{...t,players:[...reassigned,...t.players.filter(p=>!ids.has(p.id))]};
+      const plan=planRedrawSeats(t);
+      return{...t,players:t.players.map(p=>plan.seats[p.id]?{...p,...plan.seats[p.id]}:p)};
     });
   }
   // Applies an already-computed final-table redraw (assignments from computeFinalTableRedraw, shared
