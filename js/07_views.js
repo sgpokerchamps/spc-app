@@ -63,6 +63,7 @@ function RegisterView({tournament, onRegister, onSetMode, onAssignSeat, serverIn
   const [assigningId,setAssigningId]=useState(null);
   const [assignTable,setAssignTable]=useState('');
   const [assignSeatN,setAssignSeatN]=useState('');
+  const [assignChoose,setAssignChoose]=useState(false);
   const spt=tournament.seatsPerTable||9;
   const allTables=getTableNumbers(tournament);
   function getEmptySeats(tNum){
@@ -73,7 +74,14 @@ function RegisterView({tournament, onRegister, onSetMode, onAssignSeat, serverIn
     return seats;
   }
   function confirmAssign(){
-    if(assigningId&&assignTable&&assignSeatN){onAssignSeat(assigningId,Number(assignTable),Number(assignSeatN));setAssigningId(null);setAssignTable('');setAssignSeatN('');}
+    if(!(assigningId&&assignTable&&assignSeatN))return;
+    const problem=seatProblem(tournament,assignTable,assignSeatN,{[assigningId]:true});
+    if(problem){alert(seatRefusalText(problem,assignTable,assignSeatN));return;}
+    onAssignSeat(assigningId,Number(assignTable),Number(assignSeatN));setAssigningId(null);setAssignTable('');setAssignSeatN('');
+  }
+  function autoAssign(p){
+    if(!findSeat(tournament.players,allTables,spt,tournament.seatLocks||{}).tableNum){alert('No free seat for '+p.name+'. Open a table or free a seat.');return;}
+    onAssignSeat(p.id);setAssigningId(null);
   }
   const cur = tournament.structure[tournament.currentLevelIdx];
   const curLevel = cur&&!cur.isBreak ? cur.level : null;
@@ -308,14 +316,17 @@ function RegisterView({tournament, onRegister, onSetMode, onAssignSeat, serverIn
           {unassigned.map(p=>(
             <div key={p.id} style={{padding:'8px 14px',borderBottom:'1px solid #1a2e22'}}>
               <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8}}>
-                <span className="uq-name">{p.name}{pf(p)}</span>
+                <span className="uq-name">{p.name}{pf(p)}<span style={{marginLeft:8,fontSize:11,color:'#8a7a4a',fontWeight:400}}>{awaitingNote(p,Date.now())}</span></span>
                 {assigningId===p.id?(
                   <button style={{fontSize:11,background:'none',border:'1px solid #3a2020',borderRadius:4,color:'#8a4040',cursor:'pointer',padding:'3px 8px'}} onClick={()=>setAssigningId(null)}>Cancel</button>
                 ):(
-                  <button className="uq-btn" onClick={()=>{if(mode==='auto'){if(!findSeat(tournament.players,allTables,spt,tournament.seatLocks||{}).tableNum){alert('No free seat for '+p.name+'. Open a table or free a seat.');return;}onAssignSeat(p.id);}else{setAssigningId(p.id);setAssignTable('');setAssignSeatN('');}}}>{mode==='auto'?'Auto assign':'Choose seat'}</button>
+                  <button className="uq-btn" onClick={()=>{setAssigningId(p.id);setAssignChoose(false);setAssignTable('');setAssignSeatN('');}}>Assign seat</button>
                 )}
               </div>
-              {assigningId===p.id&&(
+              {assigningId===p.id&&!assignChoose&&(
+                <div style={{display:'flex',gap:6,marginTop:6}}><button className="uq-btn" onClick={()=>autoAssign(p)}>Auto seat</button><button className="uq-btn" onClick={()=>setAssignChoose(true)}>Choose seat</button></div>
+              )}
+              {assigningId===p.id&&assignChoose&&(
                 <div style={{display:'flex',gap:6,alignItems:'center',marginTop:6}}>
                   <select style={{flex:1,padding:'6px 8px',background:'#060e09',border:'1px solid #1a2e22',borderRadius:4,color:'#b2d4ba',fontSize:12,outline:'none'}}
                     value={assignTable} onChange={e=>{setAssignTable(e.target.value);setAssignSeatN('');}}>
@@ -1282,13 +1293,15 @@ function PlayersView({tournament,activePlayers,bustedPlayers,onAdd,onAddMany,onB
     </div>
   );
 }
-function TablesView({takenElsewhere,tournament,activePlayers,onBalance,onOpen,onCloseConfirm,onMove,onSwap,onRemove,onLock,onRedraw,onRedrawFinal,onUpdateChipCount,onExportSeating}) {
+function TablesView({takenElsewhere,tournament,activePlayers,onBalance,onOpen,onCloseConfirm,onMove,onSwap,onUnseat,onAssign,onRemove,onLock,onRedraw,onRedrawFinal,onUpdateChipCount,onExportSeating}) {
   const [selectedPlayer,setSelectedPlayer] = useState(null);
   const [closeMode,setCloseMode] = useState(null);
   const [breakMode,setBreakMode] = useState(null); // {closingTable, assignments:{id:{tableNum,seatNum}}}
   const [chipMode,setChipMode] = useState(false);
   const [openMode,setOpenMode] = useState(false);
   const [searchQ,setSearchQ] = useState('');
+  const [unseatAsk,setUnseatAsk] = useState(null); // {id,name,tableNum,seatNum}
+  const [waitAsk,setWaitAsk] = useState(null); // id of the awaiting player choosing Auto / Choose
   const searchMatch=searchQ.trim().length>0?activePlayers.filter(p=>p.name.toLowerCase().includes(searchQ.toLowerCase())):[];
   const startTable = tournament.startTable||1;
   const maxTables = tournament.maxTables||15;
@@ -1356,7 +1369,8 @@ function TablesView({takenElsewhere,tournament,activePlayers,onBalance,onOpen,on
   // --- Seat move logic ---
   function handleSeatClick(p){
     if(closeMode)return;
-    if(!selectedPlayer){setSelectedPlayer({id:p.id,name:p.name,tableNum:p.tableNum,seatNum:p.seatNum});}
+    setUnseatAsk(null);
+    if(!selectedPlayer||selectedPlayer.isAssign){setSelectedPlayer({id:p.id,name:p.name,tableNum:p.tableNum,seatNum:p.seatNum});}
     else if(selectedPlayer.id===p.id){setSelectedPlayer(null);}
     else{onSwap(selectedPlayer.id,p.id);setSelectedPlayer(null);}
   }
@@ -1364,7 +1378,17 @@ function TablesView({takenElsewhere,tournament,activePlayers,onBalance,onOpen,on
     if(!selectedPlayer)return;
     const lk=locks[tNum+'-'+seat];
     if(lk==='move'||lk==='all')return;
-    onMove(selectedPlayer.id,tNum,seat);setSelectedPlayer(null);
+    if(selectedPlayer.isAssign){
+      const problem=seatProblem(tournament,tNum,seat,{[selectedPlayer.id]:true});
+      if(problem)alert(seatRefusalText(problem,tNum,seat));else onAssign(selectedPlayer.id,tNum,seat);
+    }else onMove(selectedPlayer.id,tNum,seat);
+    setSelectedPlayer(null);setUnseatAsk(null);
+  }
+  function askUnseat(){const p=activePlayers.find(x=>x.id===selectedPlayer.id);if(p&&openSeatOf(tournament,p))setUnseatAsk({id:p.id,name:p.name,tableNum:p.tableNum,seatNum:p.seatNum});}
+  function confirmUnseat(){onUnseat(unseatAsk.id,{tableNum:unseatAsk.tableNum,seatNum:unseatAsk.seatNum});setUnseatAsk(null);setSelectedPlayer(null);}
+  function autoSeatWaiting(p){
+    if(!findSeat(tournament.players,allTableNums,tournament.seatsPerTable||9,locks).tableNum){alert('No free seat for '+p.name+'. Open a table or free a seat.');return;}
+    onAssign(p.id);setWaitAsk(null);
   }
   function cycleLock(tNum,seat,e){e.stopPropagation();const key=tNum+'-'+seat;const cur=locks[key]||'none';const cycle=['none','move','reg','all'];const next=cycle[(cycle.indexOf(cur)+1)%cycle.length];onLock(tNum,seat,next);}
   function lockLabel(lk){if(lk==='move')return{text:'M',color:'#c8973a'};if(lk==='reg')return{text:'R',color:'#5a8ac8'};if(lk==='all')return{text:'L',color:'#c85a5a'};return null;}
@@ -1395,8 +1419,8 @@ function TablesView({takenElsewhere,tournament,activePlayers,onBalance,onOpen,on
         <div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}}>
           {selectedPlayer&&(
             <div style={{fontSize:12,color:'#c8973a',padding:'5px 12px',background:'#1a1004',border:'1px solid #2a1c06',borderRadius:5}}>
-              Moving: <strong>{selectedPlayer.name}{pf(selectedPlayer)}</strong>
-              <button style={{marginLeft:8,background:'none',border:'none',color:'#8a4040',cursor:'pointer',fontSize:12}} onClick={()=>setSelectedPlayer(null)}>✕</button>
+              {unseatAsk?<span>Unseat {unseatAsk.name} (T{unseatAsk.tableNum} S{unseatAsk.seatNum})? They go to Awaiting seats.<button style={{marginLeft:8,background:'#3a2a06',border:'1px solid #c8973a',borderRadius:4,color:'#c8973a',cursor:'pointer',fontSize:12,padding:'1px 8px'}} onClick={confirmUnseat}>Unseat</button></span>:<span>{selectedPlayer.isAssign?'Assigning':'Moving'}: <strong>{selectedPlayer.name}{pf(selectedPlayer)}</strong>{!selectedPlayer.isAssign&&<button style={{marginLeft:8,background:'none',border:'1px solid #c8973a',borderRadius:4,color:'#c8973a',cursor:'pointer',fontSize:12,padding:'1px 8px'}} onClick={askUnseat}>Unseat</button>}</span>}
+              <button style={{marginLeft:8,background:'none',border:'none',color:'#8a4040',cursor:'pointer',fontSize:12}} onClick={()=>{setSelectedPlayer(null);setUnseatAsk(null);}}>✕</button>
             </div>
           )}
           <button className="btn-sec" onClick={onBalance}>Auto-balance</button>
@@ -1585,7 +1609,12 @@ function TablesView({takenElsewhere,tournament,activePlayers,onBalance,onOpen,on
         {unseated.length>0&&(
           <div style={{marginTop:16,padding:'12px',background:'#0b1610',border:'1px solid #1a2e22',borderRadius:7}}>
             <div style={{fontSize:10,letterSpacing:2,textTransform:'uppercase',color:'#c8973a',marginBottom:7}}>Unseated ({unseated.length})</div>
-            {unseated.map(p=><div key={p.id} style={{fontSize:12,color:'#b2d4ba',padding:'2px 0'}}>{p.name}{pf(p)}</div>)}
+            {unseated.map(p=>(<div key={p.id} style={{display:'flex',alignItems:'center',gap:10,fontSize:12,color:'#b2d4ba',padding:'3px 0'}}>
+              <span>{p.name}{pf(p)}</span><span style={{fontSize:11,color:'#8a7a4a'}}>{awaitingNote(p,Date.now())}</span>
+              {waitAsk===p.id
+                ?<span style={{display:'flex',gap:6,marginLeft:'auto'}}><button className="uq-btn" onClick={()=>autoSeatWaiting(p)}>Auto seat</button><button className="uq-btn" onClick={()=>{setSelectedPlayer({id:p.id,name:p.name,isAssign:true});setWaitAsk(null);setUnseatAsk(null);}}>Choose seat</button><button className="uq-btn" onClick={()=>setWaitAsk(null)}>Cancel</button></span>
+                :<button className="uq-btn" style={{marginLeft:'auto'}} onClick={()=>setWaitAsk(p.id)}>Assign seat</button>}
+            </div>))}
           </div>
         )}
       </div>}

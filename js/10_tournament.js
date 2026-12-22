@@ -33,7 +33,7 @@ function buildTournamentPayload(tournament) {
   const cur=tournament.structure[tournament.currentLevelIdx];
       const cumE=tournament.players.length+(tournament.inheritedEntries||0);
       const _activePlayers=tournament.players.filter(p=>p.status==='active');
-      const _unseated=_activePlayers.filter(p=>!openSeatOf(tournament,p)).map(p=>({id:p.id,name:p.name,country:p.country||null,chipCount:p.chipCount||0}));
+      const _unseated=_activePlayers.filter(p=>!openSeatOf(tournament,p)).map(p=>({id:p.id,name:p.name,country:p.country||null,chipCount:p.chipCount||0,was:(p.held&&p.held.from)||null,since:(p.held&&p.held.at)||p.registeredAt||null}));
       const _evCfg=EVENT_CONFIGS[tournament.eventType]||null;
       const _curLevel=cur&&!cur.isBreak?cur.level:null;
       const _reentryUntil=_evCfg?reentryUntilOf(tournament):0;
@@ -138,7 +138,7 @@ function App() {
       if(!cur){console.warn('updateEvent: event not live, update dropped',id);return prev;}
       const next0=typeof updater==='function'?updater(cur):updater;
       if(!next0||next0===cur) return prev;
-      const next=clearClosedTableSeats(prunePayoutSplits(cur,next0));  // drop a payout split whose busts were undone/changed (logged); a player on a closed table goes back to awaiting a seat (logged)
+      const next=clearSeatedHolds(clearClosedTableSeats(prunePayoutSplits(cur,next0)));  // drop a payout split whose busts were undone/changed (logged); a player on a closed table goes back to awaiting a seat (logged)
       return {...prev,[id]:next};
     });
   },[]);
@@ -316,6 +316,10 @@ function App() {
           if(action.playerId&&action.tableNum&&action.seatNum){
             movePlayerSeat(action.playerId, action.tableNum, action.seatNum, action.actionId);
           }
+        } else if(action.type==='unseat-player'){
+          if(action.playerId) unseatPlayer(action.playerId, {tableNum:action.tableNum, seatNum:action.seatNum}, action.actionId);
+        } else if(action.type==='swap-seats'){
+          if(action.aId&&action.bId&&action.aSeat&&action.bSeat) swapPlayerSeats(action.aId, action.bId, {a:action.aSeat, b:action.bSeat}, action.actionId);
         } else if(action.type==='open-table'){
           openTable(action.tableNum);
         } else if(action.type==='set-seating-mode'){
@@ -783,7 +787,7 @@ Starting setup — you can adjust settings before launching.`);
       const active=t.players.filter(p=>p.status==='active');
       const position=active.length;
       return{...t,players:t.players.map(p=>p.id===id?{...p,status:'busted',bustPosition:position,prevTableNum:p.tableNum,prevSeatNum:p.seatNum,tableNum:null,seatNum:null,bustedAt:Date.now()}:p),
-        activityLog:[...(t.activityLog||[]),{ts:Date.now(),type:'bust',detail:`${target.name} busted ${fmt.ordinal(position)} (T${target.tableNum} S${target.seatNum})`}]};
+        activityLog:[...(t.activityLog||[]),{ts:Date.now(),type:'bust',detail:`${target.name} busted ${fmt.ordinal(position)} (${target.tableNum?`T${target.tableNum} S${target.seatNum}`:'awaiting seat'})`}]};
     });
   }
   function updatePlayerName(id,name){setTournament(t=>({...t,players:t.players.map(p=>p.id===id?{...p,name}:p)}));}
@@ -921,16 +925,35 @@ Starting setup — you can adjust settings before launching.`);
         activityLog:[...(t.activityLog||[]),{ts:Date.now(),type:'move',detail:`${who} moved ${from} → T${tableNum} S${seatNum}`}]},actionId,true,`${who} moved to T${tableNum} S${seatNum}`);
     });
   }
-  // Desk only: two players trade seats in ONE update (two separate moves would each land on an occupied seat).
-  function swapPlayerSeats(idA,idB){
+  // Take a seated player out of their seat into Awaiting seats. Entries, stack and re-entry status are untouched.
+  // expect = the seat the floor or desk was looking at; if they have moved since, nothing happens.
+  function unseatPlayer(id,expect,actionId){
+    setTournament(t=>{
+      const p=t.players.find(x=>x.id===id);
+      const who=p?p.name:'?';
+      if(!p||p.status!=='active'||!openSeatOf(t,p)||Number(p.tableNum)!==Number(expect.tableNum)||Number(p.seatNum)!==Number(expect.seatNum))
+        return refuseSeat(t,actionId,who,'unseat','Seats changed \u2014 refresh and try again');
+      const from=`T${p.tableNum} S${p.seatNum}`;
+      return withFloorResult({...t,players:t.players.map(x=>x.id===id?{...x,tableNum:null,seatNum:null,held:{from,at:Date.now()}}:x),
+        activityLog:[...(t.activityLog||[]),{ts:Date.now(),type:'move',detail:`${who} unseated from ${from} (awaiting seat)`}]},actionId,true,`${who} unseated \u2192 Awaiting seats`);
+    });
+  }
+  // Two players trade seats in ONE update (two separate moves would each land on an occupied seat).
+  // expect (floor) = both seats as the phone showed them; either one different and nobody moves.
+  function swapPlayerSeats(idA,idB,expect,actionId){
     setTournament(t=>{
       const a=t.players.find(x=>x.id===idA), b=t.players.find(x=>x.id===idB);
-      if(!a||!b||a.status!=='active'||b.status!=='active') return t;
+      const names=`${a?a.name:'?'} / ${b?b.name:'?'}`;
+      const at=(p,s)=>Number(p.tableNum)===Number(s.tableNum)&&Number(p.seatNum)===Number(s.seatNum);
+      if(idA===idB||!a||!b||a.status!=='active'||b.status!=='active'||!openSeatOf(t,a)||!openSeatOf(t,b)||(expect&&!(at(a,expect.a)&&at(b,expect.b))))
+        return refuseSeat(t,actionId,names,'swap','Seats changed \u2014 refresh and try again');
       const moving={[idA]:true,[idB]:true};
-      const problem=seatProblem(t,b.tableNum,b.seatNum,moving)||seatProblem(t,a.tableNum,a.seatNum,moving);
-      if(problem) return refuseSeat(t,undefined,`${a.name} / ${b.name}`,'swap','a seat is locked or closed');
-      return{...t,players:t.players.map(p=>p.id===idA?{...p,tableNum:b.tableNum,seatNum:b.seatNum}:p.id===idB?{...p,tableNum:a.tableNum,seatNum:a.seatNum}:p),
-        activityLog:[...(t.activityLog||[]),{ts:Date.now(),type:'move',detail:`${a.name} (T${a.tableNum} S${a.seatNum}) and ${b.name} (T${b.tableNum} S${b.seatNum}) swapped seats`}]};
+      for(const s of [a,b]){
+        const problem=seatProblem(t,s.tableNum,s.seatNum,moving);
+        if(problem) return refuseSeat(t,actionId,names,'swap',seatRefusalText(problem,s.tableNum,s.seatNum));
+      }
+      return withFloorResult({...t,players:t.players.map(p=>p.id===idA?{...p,tableNum:b.tableNum,seatNum:b.seatNum}:p.id===idB?{...p,tableNum:a.tableNum,seatNum:a.seatNum}:p),
+        activityLog:[...(t.activityLog||[]),{ts:Date.now(),type:'move',detail:`Swap: ${a.name} T${a.tableNum} S${a.seatNum} \u2194 ${b.name} T${b.tableNum} S${b.seatNum}`}]},actionId,true,`Swapped ${a.name} \u2194 ${b.name}`);
     });
   }
   function setSeatingMode(mode){
@@ -1046,7 +1069,7 @@ Starting setup — you can adjust settings before launching.`);
   }
   function balanceTables(){
     setTournament(t=>{
-      const active=t.players.filter(p=>p.status==='active');
+      const active=t.players.filter(p=>p.status==='active'&&!p.held);   // held players are not at the table: never auto-seat them
       if(!active.length)return t;
       const tableNumbers=getTableNumbers(t);
       const numT=Math.min(tableNumbers.length,Math.ceil(active.length/t.seatsPerTable));
@@ -1148,7 +1171,8 @@ Starting setup — you can adjust settings before launching.`);
     const destTable=occupied.length?occupied[0]:getTableNumbers(tournament)[0];
     const result=computeFinalTableRedraw({players:active,destTable,seatsPerTable:tournament.seatsPerTable||9,seatLocks:tournament.seatLocks||{}});
     if(!result.ok){alert(`Cannot redraw — ${result.neededCount} players but only ${result.availableCount} open seats at Table ${destTable}.`);return;}
-    if(!confirm(`Redraw ${result.assignments.length} players onto Table ${destTable} as the final table? Every other table closes. This cannot be undone.`))return;
+    const waiting=active.filter(p=>!openSeatOf(tournament,p));
+    if(!confirm(`Redraw ${result.assignments.length} players onto Table ${destTable} as the final table? Every other table closes. This cannot be undone.`+(waiting.length?`\n\nIncluding: ${waiting.map(p=>p.name+' (awaiting seat)').join(', ')}`:'')))return;
     applyFinalTableRedraw(destTable,result.assignments);
   }
 
@@ -1208,7 +1232,7 @@ Starting setup — you can adjust settings before launching.`);
             {subview==='register'&&<RegisterView tournament={tournament} onRegister={addPlayer} onSetMode={setSeatingMode} onAssignSeat={assignSeat} serverInfo={serverInfo} onRegAction={(type,val)=>regAction(tournament.id,type,val)}/>}
             {subview==='clock'&&<ClockView tournament={tournament} cur={cur} nxt={nxt} activePlayers={activePlayers} bustedPlayers={bustedPlayers} tablesInUse={tablesInUse} secs={secs} clockCls={clockCls} onToggle={toggleClock} onPrev={prevLevel} onNext={nextLevel} onAdjust={adjustTime} totalEntries={tournament.players.length} onUpdateBlinds={updateCurrentBlinds} onRegisterRandom={()=>{const reg=new Set(tournament.players.map(p=>p.name));for(let i=1;i<=700;i++){const n=String(i).padStart(3,'0');if(!reg.has(n)){addPlayer(n);break;}}}} onBustRandom={()=>{const a=tournament.players.filter(p=>p.status==='active');if(a.length)bustPlayer(a[Math.floor(Math.random()*a.length)].id);}}/>}
             {subview==='players'&&<PlayersView tournament={tournament} activePlayers={activePlayers} bustedPlayers={bustedPlayers} onAdd={addPlayer} onAddMany={addPlayers} onBust={bustPlayer} onBustMany={bustManyPlayers} onUndoBust={undoBust} onSwapBust={swapBust} onRemovePhantomBust={removePhantomBust} onRename={updatePlayerName} onRemove={removePlayer} modal={modal} setModal={setModal}/>}
-            {subview==='tables'&&<TablesView takenElsewhere={tablesElsewhere(live,focusedId)} tournament={tournament} activePlayers={activePlayers} onBalance={balanceTables} onOpen={openTable} onCloseConfirm={closeTableConfirm} onMove={movePlayerSeat} onSwap={swapPlayerSeats} onRemove={removePlayer} onLock={setSeatLock} onRedraw={redrawSeats} onRedrawFinal={redrawFinalTable} onUpdateChipCount={updateChipCount} onExportSeating={exportSeating}/>}
+            {subview==='tables'&&<TablesView takenElsewhere={tablesElsewhere(live,focusedId)} tournament={tournament} activePlayers={activePlayers} onBalance={balanceTables} onOpen={openTable} onCloseConfirm={closeTableConfirm} onMove={movePlayerSeat} onSwap={swapPlayerSeats} onUnseat={unseatPlayer} onAssign={assignSeat} onRemove={removePlayer} onLock={setSeatLock} onRedraw={redrawSeats} onRedrawFinal={redrawFinalTable} onUpdateChipCount={updateChipCount} onExportSeating={exportSeating}/>}
             {subview==='log'&&<LogView activityLog={tournament.activityLog||[]}/>}
             {subview==='blinds'&&<BlindEditView tournament={tournament} onSetChips={setChipsInPlay} onOp={structureOpLive}/>}
             {subview==='payouts'&&isSatellite(tournament)&&<SatellitePayoutsView tournament={tournament} onUpdate={updatePayoutSettings} onPublish={publishPayouts} onUnpublish={unpublishPayouts}/>}

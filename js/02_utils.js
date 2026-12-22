@@ -186,6 +186,8 @@ function restoreSeat(t, excludeIds, savedTable, savedSeat, ignoreLock) {
   const open = getTableNumbers(t);
   const locks = t.seatLocks || {};
   const sT = savedTable ? Number(savedTable) : null, sS = savedSeat ? Number(savedSeat) : null;
+  const me = t.players.find(p => p.id === ex[0]);   // the player coming back: busted while held stays held
+  if (!sT && me && me.held) return { tableNum: null, seatNum: null, why: '', text: 'awaiting seat' };
   const others = t.players.filter(p => ex.indexOf(p.id) < 0);
   const closed = !!sT && open.indexOf(sT) < 0;
   let why = closed ? 'T' + sT + ' is closed' : '';
@@ -209,6 +211,20 @@ function clearClosedTableSeats(t) {
   const ids = {}; bad.forEach(p => { ids[p.id] = true; });
   const lines = bad.map(p => ({ ts: Date.now(), type: 'table', detail: p.name + ' was on closed table T' + p.tableNum + ', now awaiting a seat' }));
   return { ...t, players: t.players.map(p => ids[p.id] ? { ...p, tableNum: null, seatNum: null } : p), activityLog: [...(t.activityLog || []), ...lines] };
+}
+// A player the floor unseated carries held={from:'T2 S8',at}. They stay in Awaiting seats until someone assigns
+// them: Auto-balance and a busted-then-restored player skip them. Seating them by any route ends the hold.
+function clearSeatedHolds(t) {
+  if (!t || !t.players || !t.players.some(p => p.held && p.status === 'active' && p.tableNum)) return t;
+  return { ...t, players: t.players.map(p => { if (!(p.held && p.status === 'active' && p.tableNum)) return p; const q = { ...p }; delete q.held; return q; }) };
+}
+// 'was T2 S8 \u00b7 12 min' for the Awaiting seats lists.
+function awaitingNote(p, now) {
+  const since = (p.held && p.held.at) || p.registeredAt;
+  const parts = [];
+  if (p.held && p.held.from) parts.push('was ' + p.held.from);
+  if (since) parts.push(Math.max(0, Math.floor((now - since) / 60000)) + ' min');
+  return parts.join(' \u00b7 ');
 }
 /* ---- Day 2 inheritance (multi-parent). Flights are independent; Day 2 combines the ticked ones. ---- */
 function normName(n){ return String(n||'').normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase(); }
@@ -235,7 +251,7 @@ function seatDay2(inheritedPlayers, tableNums, spt, makeId){
   const seated=deduped.map((p,idx)=>{
     const tNum=tl[idx%tl.length]; const sNum=Math.floor(idx/tl.length)+1;
     const bestHistorical=Math.max(p.chipCount||0,p.inheritedChipCount||0);
-    return {...p,id:makeId(),status:'active',bustPosition:null,inherited:true,chipCount:p.chipCount||0,inheritedChipCount:bestHistorical,
+    return {...p,id:makeId(),status:'active',bustPosition:null,held:undefined,inherited:true,chipCount:p.chipCount||0,inheritedChipCount:bestHistorical,
       country:p.country||ctry[keyOf(p)]||undefined,tableNum:sNum<=spt?tNum:null,seatNum:sNum<=spt?sNum:null};
   });
   return {seated,deduped,extraBagWinners,totalExtraBags,chips:deduped.reduce((a,p)=>a+(p.chipCount||0),0)};
