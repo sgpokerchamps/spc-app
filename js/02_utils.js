@@ -1386,13 +1386,11 @@ function validateCommitPayload(payload,t){
   const block=msg=>errors.push({level:'error',block:true,msg});
   if(t){
     const stillIn=(t.players||[]).filter(p=>p.status==='active').length;
-    if(stillIn>1&&!t.dealMade) block(stillIn+' players are still in. Finish the event (or record a deal) before committing.');
+    if(stillIn>1) block(stillIn+' players are still in. '+(t.dealMade?'Bust them in their finishing order (the deal amounts stay on their places), then commit.':'Finish the event (or record a deal) before committing.'));
     const pool=payload.tournament.prize_pool;
     if(!isSatellite(t)&&pool>0){
       const paid=results.reduce((s,r)=>s+((r.payout_amount_deal!=null?r.payout_amount_deal:r.payout_amount)||0),0);
-      // In a deal the players still in have no place yet, so their money is not in the payload; block only if the table itself is empty
-      const openDeal=t.dealMade&&stillIn>1&&effectivePayoutTable(t).some(r=>(r.amount||0)>0);
-      if(!(paid>0)&&!openDeal) block('No payouts in this commit \u2014 check the Payouts tab.');
+      if(!(paid>0)) block('No payouts in this commit \u2014 check the Payouts tab.');
       else if(paid>0) {
         const expected=pool-extraBagDeductionOf(t);
         if(Math.abs(paid-expected)>200) warn('Payouts add up to S$'+paid.toLocaleString()+', but the prize pool'+(extraBagDeductionOf(t)?' less extra bags':'')+' is S$'+expected.toLocaleString());

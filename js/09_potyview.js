@@ -61,7 +61,7 @@ function POTYView({tournament}) {
     // syncFromCloud will be triggered by the useEffect on selectedYear change
   }
   function blockedReason(){return validateCommitPayload(buildTournamentCommitPayload(tournament),tournament).filter(p=>p.block).map(p=>p.msg).join('\n');}
-  function startCommit(){const why=blockedReason();if(why){alert(why);return;}if(activePlayers>1){if(!confirm('WARNING: Tournament still has '+activePlayers+' active players (deal recorded). Points will be incomplete.\n\nCommit now?'))return;}const pts=getPotyPoints(tournament);if(pts.length===0){alert('No POTY points — no payouts found.');return;}// Standings names are the members-table name in upper case. Match case-insensitively so 'Calvin Tan' finds 'CALVIN TAN' without a manual link.
+  function startCommit(){const why=blockedReason();if(why){alert(why);return;}const pts=getPotyPoints(tournament);if(pts.length===0){alert('No POTY points — no payouts found.');return;}// Standings names are the members-table name in upper case. Match case-insensitively so 'Calvin Tan' finds 'CALVIN TAN' without a manual link.
     // A saved alias only counts while its target still exists in the standings (stale aliases to renamed rows are ignored).
     const _idx=loadMemberIndex();const _byUpper={};Object.keys(poty.players).forEach(k=>{_byUpper[k.toUpperCase()]=k;});
     const resolved=pts.map(p=>{const alias=poty.aliases[p.name];const aliasOk=alias&&poty.players[alias]?alias:null;return{...p,potyName:aliasOk||(poty.players[p.name]?p.name:null)||_byUpper[canonicalPlayerName(p.name,_idx).toUpperCase()]||_byUpper[String(p.name).toUpperCase()]||null};});setPendingPoints(resolved);setShowCommit(true);setLinkingIdx(-1);}
